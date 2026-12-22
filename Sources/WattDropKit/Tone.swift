@@ -65,14 +65,14 @@ public enum Theme: CaseIterable, Sendable {
     /// Section headings: sunk below the panel, so that they read as bars to
     /// pull down and not as captions.
     public var bar: RGB {
-        self == .dark ? RGB(hex: 0x1B1C20) : RGB(hex: 0xE2E2E8)
+        self == .dark ? RGB(hex: 0x26272C) : RGB(hex: 0xE2E2E8)
     }
     /// The same under the pointer.
     public var barHover: RGB {
-        self == .dark ? RGB(hex: 0x24252B) : RGB(hex: 0xD8D8E0)
+        self == .dark ? RGB(hex: 0x303138) : RGB(hex: 0xD8D8E0)
     }
     public var barEdge: RGB {
-        self == .dark ? RGB(hex: 0x45464E) : RGB(hex: 0xC6C6CF)
+        self == .dark ? RGB(hex: 0x4E4F58) : RGB(hex: 0xC6C6CF)
     }
 }
 
