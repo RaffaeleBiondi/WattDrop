@@ -1,21 +1,35 @@
 import AppKit
 
-/// What the menu-bar item shows: the app's drop, or a battery with its level.
-enum StatusIcon {
-    /// - Parameter symbol: the battery to show, or nil for the drop.
-    static func image(symbol: String?) -> NSImage? {
-        if symbol == nil, let drop { return drop }
-        let config = NSImage.SymbolConfiguration(pointSize: 14, weight: .regular)
-        return NSImage(systemSymbolName: symbol ?? "drop.fill", accessibilityDescription: "WattDrop")?
-            .withSymbolConfiguration(config)
+/// What the menu-bar item shows.
+enum StatusIcon: Equatable {
+    /// The app's drop. The bolt in it means the cable is in, whether or not the
+    /// battery is charging.
+    case drop(pluggedIn: Bool)
+    /// A battery with its level, by the name of its symbol.
+    case battery(String)
+
+    var image: NSImage? {
+        switch self {
+        case .drop(true): return Self.bolt ?? Self.symbol("bolt.fill", "WattDrop, plugged in")
+        case .drop(false): return Self.plain ?? Self.symbol("drop.fill", "WattDrop, on battery")
+        case .battery(let name): return Self.symbol(name, "Battery")
+        }
     }
 
-    /// Missing when the binary runs outside its bundle.
-    private static let drop: NSImage? = {
-        guard let image = Bundle.main.image(forResource: "MenuBarIcon") else { return nil }
+    // Both are missing when the binary runs outside its bundle.
+    private static let bolt = drop("MenuBarIcon", "WattDrop, plugged in")
+    private static let plain = drop("MenuBarIconPlain", "WattDrop, on battery")
+
+    private static func drop(_ name: String, _ description: String) -> NSImage? {
+        guard let image = Bundle.main.image(forResource: name) else { return nil }
         image.size = NSSize(width: 18, height: 18)
         image.isTemplate = true     // the system colours it for the menu bar
-        image.accessibilityDescription = "WattDrop"
+        image.accessibilityDescription = description
         return image
-    }()
+    }
+
+    private static func symbol(_ name: String, _ description: String) -> NSImage? {
+        NSImage(systemSymbolName: name, accessibilityDescription: description)?
+            .withSymbolConfiguration(.init(pointSize: 14, weight: .regular))
+    }
 }

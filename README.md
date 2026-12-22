@@ -78,12 +78,13 @@ To remove it, quit it and delete the app and
 
 ## Use
 
-- **Click** the drop to open the panel, or press **⌥⌘P** from anywhere.
+- **Click** the drop to open the panel, or press **⌥⌘P** from anywhere. The bolt in it
+  means the cable is in.
 - **Right-click** it for the options: percentage or watts next to the icon, a
   battery icon with the charge level, a light or dark **Theme**, **Charge Alerts**
   and **Launch at Login**.
 
-![The menu bar item: icon only, with percentage, with watts](docs/menubar.png)
+![The menu bar item: plugged in, on battery, with percentage, with watts](docs/menubar.png)
 
 **Charge Alerts** are off by default. They put two markers on the battery bar that
 you can drag, and notify you when the charge crosses one. They never change how

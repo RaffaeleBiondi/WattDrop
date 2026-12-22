@@ -246,7 +246,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 
     /// Everything the menu-bar item displays.
     private struct StatusLabel: Equatable {
-        var symbol: String?
+        var icon: StatusIcon
         var title: String
         var toolTip: String
     }
@@ -264,13 +264,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         case .iconAndWatts: title = String(format: " %.0fW", s.systemLoad)
         }
         let label = StatusLabel(
-            symbol: Settings.shared.showsBatteryIcon ? symbolName(for: s) : nil,
+            icon: Settings.shared.showsBatteryIcon
+                ? .battery(symbolName(for: s)) : .drop(pluggedIn: s.externalConnected),
             title: title, toolTip: tooltip(for: s))
         guard label != shownLabel else { return }
 
-        if shownLabel == nil || label.symbol != shownLabel?.symbol {
-            button.image = StatusIcon.image(symbol: label.symbol)
-        }
+        if label.icon != shownLabel?.icon { button.image = label.icon.image }
         if label.title != shownLabel?.title { button.title = label.title }
         if label.toolTip != shownLabel?.toolTip { button.toolTip = label.toolTip }
         shownLabel = label
@@ -763,7 +762,7 @@ final class DiagnoseDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-        item.button?.image = StatusIcon.image(symbol: nil)
+        item.button?.image = StatusIcon.drop(pluggedIn: true).image
         item.button?.title = CommandLine.arguments.contains("--wide") ? " 100%" : ""
         item.button?.imagePosition = .imageLeading
 
@@ -917,15 +916,16 @@ final class MenuBarShotDelegate: NSObject, NSApplicationDelegate {
         button.imagePosition = .imageLeading
 
         let snapshot = PowerReader().read() ?? .sample
-        let styles: [(String, String)] = [
-            ("iconOnly", ""),
-            ("iconAndPercent", " \(Int(snapshot.percent.rounded()))%"),
-            ("iconAndWatts", String(format: " %.0fW", snapshot.systemLoad)),
+        let styles: [(String, String, StatusIcon)] = [
+            ("iconOnly", "", .drop(pluggedIn: true)),
+            ("onBattery", "", .drop(pluggedIn: false)),
+            ("iconAndPercent", " \(Int(snapshot.percent.rounded()))%", .drop(pluggedIn: true)),
+            ("iconAndWatts", String(format: " %.0fW", snapshot.systemLoad), .drop(pluggedIn: true)),
         ]
-        button.image = StatusIcon.image(symbol: nil)
 
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
-            for (name, title) in styles {
+            for (name, title, icon) in styles {
+                button.image = icon.image
                 button.title = title
                 button.sizeToFit()
                 button.layoutSubtreeIfNeeded()

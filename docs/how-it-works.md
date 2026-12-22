@@ -295,7 +295,7 @@ Sources/WattDrop/        the app
   RunningApps.swift       pid to application name and icon
   PanelView.swift         the popover
   Settings.swift          markers, notifications, launch at login, label style
-  StatusIcon.swift        the drop, or a battery with its level
+  StatusIcon.swift        the drop, its bolt when plugged in, or a battery
   Hotkey.swift            global ⌥⌘P, and the off-screen popover anchor
   App.swift               status item, popover, render/probe modes
 ```
