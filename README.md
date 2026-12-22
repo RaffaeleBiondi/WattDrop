@@ -80,7 +80,8 @@ To remove it, quit it and delete the app and
 
 - **Click** the drop to open the panel, or press **⌥⌘P** from anywhere.
 - **Right-click** it for the options: percentage or watts next to the icon, a
-  battery icon with the charge level, **Charge Alerts** and **Launch at Login**.
+  battery icon with the charge level, a light or dark **Theme**, **Charge Alerts**
+  and **Launch at Login**.
 
 ![The menu bar item: icon only, with percentage, with watts](docs/menubar.png)
 

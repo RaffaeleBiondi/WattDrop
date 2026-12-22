@@ -149,7 +149,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         panel.sizingOptions = .preferredContentSize
         popover.contentViewController = panel
         appearanceObserver = NSApp.observe(\.effectiveAppearance) { [weak self] _, _ in
-            MainActor.assumeIsolated { self?.matchSystemAppearance() }
+            MainActor.assumeIsolated { self?.applyTheme() }
         }
 
         monitor.showsWattsInMenuBar = Settings.shared.menuBarStyle == .iconAndWatts
@@ -308,6 +308,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         updateStatusLabel()
     }
 
+    @objc private func setTheme(_ sender: NSMenuItem) {
+        guard let raw = sender.representedObject as? String,
+              let theme = Settings.Theme(rawValue: raw) else { return }
+        Settings.shared.theme = theme
+        applyTheme()
+    }
+
     @objc private func toggleBatteryIcon() {
         Settings.shared.showsBatteryIcon.toggle()
         updateStatusLabel()
@@ -340,16 +347,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     }
 
     private func present(from view: NSView) {
-        matchSystemAppearance()
+        applyTheme()
         popover.animates = !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         popover.show(relativeTo: view.bounds, of: view, preferredEdge: .minY)
     }
 
     /// A popover takes its look from the view it hangs from, and a status item
     /// goes light or dark with the wallpaper behind the menu bar. The panel
-    /// should match the rest of the system instead.
-    private func matchSystemAppearance() {
-        popover.appearance = NSApp.effectiveAppearance
+    /// should match the rest of the system instead, or whatever was chosen.
+    private func applyTheme() {
+        switch Settings.shared.theme {
+        case .system: popover.appearance = NSApp.effectiveAppearance
+        case .light: popover.appearance = NSAppearance(named: .aqua)
+        case .dark: popover.appearance = NSAppearance(named: .darkAqua)
+        }
     }
 
     func popoverWillShow(_ notification: Notification) {
@@ -429,6 +440,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         styleMenu.addItem(battery)
         styleItem.submenu = styleMenu
         menu.addItem(styleItem)
+
+        let themeItem = NSMenuItem(title: "Theme", action: nil, keyEquivalent: "")
+        let themeMenu = NSMenu()
+        for theme in Settings.Theme.allCases {
+            let item = NSMenuItem(title: theme.title, action: #selector(setTheme(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = theme.rawValue
+            item.state = Settings.shared.theme == theme ? .on : .off
+            themeMenu.addItem(item)
+        }
+        themeItem.submenu = themeMenu
+        menu.addItem(themeItem)
 
         let alerts = NSMenuItem(
             title: "Charge Alerts", action: #selector(toggleChargeAlerts), keyEquivalent: "")

@@ -63,6 +63,22 @@ final class Settings: ObservableObject {
         didSet { defaults.set(showsBatteryIcon, forKey: "showsBatteryIcon") }
     }
 
+    /// Whether the panel follows the system between light and dark.
+    enum Theme: String, CaseIterable {
+        case system, light, dark
+
+        var title: String {
+            switch self {
+            case .system: return "Match System"
+            case .light: return "Light"
+            case .dark: return "Dark"
+            }
+        }
+    }
+    @Published var theme: Theme {
+        didSet { defaults.set(theme.rawValue, forKey: "theme") }
+    }
+
     /// Sections of the panel left open, none to begin with, and how the history was last viewed.
     @Published var openSections: PanelSections {
         didSet { defaults.set(openSections.rawValue, forKey: "openSections") }
@@ -88,6 +104,7 @@ final class Settings: ObservableObject {
         showsBatteryIcon = defaults.bool(forKey: "showsBatteryIcon")
         menuBarStyle = MenuBarStyle(rawValue: defaults.string(forKey: "menuBarStyle") ?? "")
             ?? .iconOnly
+        theme = Theme(rawValue: defaults.string(forKey: "theme") ?? "") ?? .system
         openSections = PanelSections(rawValue: defaults.integer(forKey: "openSections"))
         historyWindow = (defaults.object(forKey: "historyWindow") as? Int)
             .flatMap(PowerHistory.Window.init(rawValue:)) ?? .oneHour
