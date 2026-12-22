@@ -45,7 +45,8 @@ uses less than 0.1% of one core while its panel is closed.
 
 ### Sections
 
-Each one opens and closes on its own, and a closed one does no work at all.
+They start closed. Each opens from its own bar, stays the way you left it, and does no
+work at all while closed.
 
 - **Draw by app**: which apps are spending the power.
 - **Power History**: ten minutes, an hour or a day, and the last stretch on battery.
@@ -124,7 +125,7 @@ the hotkey registered.
 can and cannot tell you, what the app costs to run, and how the code is laid out.
 
 ```bash
-swift test                          # 305 tests, no hardware needed
+swift test                          # 306 tests, no hardware needed
 .build/release/WattDrop --probe     # the current reading, as text
 .build/release/WattDrop --ports     # what every port reads
 ```

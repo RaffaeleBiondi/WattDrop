@@ -62,6 +62,18 @@ public enum Theme: CaseIterable, Sendable {
     public var track: RGB {
         self == .dark ? RGB(hex: 0x46474E) : RGB(hex: 0xDCDCE1)
     }
+    /// Section headings: sunk below the panel, so that they read as bars to
+    /// pull down and not as captions.
+    public var bar: RGB {
+        self == .dark ? RGB(hex: 0x1B1C20) : RGB(hex: 0xE2E2E8)
+    }
+    /// The same under the pointer.
+    public var barHover: RGB {
+        self == .dark ? RGB(hex: 0x24252B) : RGB(hex: 0xD8D8E0)
+    }
+    public var barEdge: RGB {
+        self == .dark ? RGB(hex: 0x45464E) : RGB(hex: 0xC6C6CF)
+    }
 }
 
 /// One colour per role, the same everywhere in the panel.

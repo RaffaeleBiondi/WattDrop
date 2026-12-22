@@ -97,12 +97,13 @@ struct PanelView: View {
         .animation(reduceMotion ? nil : Motion.appFlow, value: runtimeText)
     }
 
-    /// Everything below the diagram, evenly spaced. The panel and the popover
-    /// grow by themselves.
+    /// Everything below the diagram. The panel and the popover grow by
+    /// themselves.
     private var sections: some View {
-        VStack(alignment: .leading, spacing: s(Ref.sectionGap)) {
+        VStack(alignment: .leading, spacing: s(Ref.barGap)) {
             RuntimeCard(text: runtimeText, isPluggedIn: snapshot.externalConnected,
                         charge: charge, s: s)
+                .padding(.bottom, s(Ref.sectionGap - Ref.barGap))
             section("Draw by app", .apps) {
                 if rows.isEmpty { measuring } else { AppDrawList(rows: rows, s: s) }
             }

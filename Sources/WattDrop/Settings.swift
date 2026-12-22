@@ -63,7 +63,7 @@ final class Settings: ObservableObject {
         didSet { defaults.set(showsBatteryIcon, forKey: "showsBatteryIcon") }
     }
 
-    /// Sections of the panel left open, and how the history was last viewed.
+    /// Sections of the panel left open, none to begin with, and how the history was last viewed.
     @Published var openSections: PanelSections {
         didSet { defaults.set(openSections.rawValue, forKey: "openSections") }
     }
@@ -88,8 +88,7 @@ final class Settings: ObservableObject {
         showsBatteryIcon = defaults.bool(forKey: "showsBatteryIcon")
         menuBarStyle = MenuBarStyle(rawValue: defaults.string(forKey: "menuBarStyle") ?? "")
             ?? .iconOnly
-        openSections = defaults.object(forKey: "openSections") == nil
-            ? .apps : PanelSections(rawValue: defaults.integer(forKey: "openSections"))
+        openSections = PanelSections(rawValue: defaults.integer(forKey: "openSections"))
         historyWindow = (defaults.object(forKey: "historyWindow") as? Int)
             .flatMap(PowerHistory.Window.init(rawValue:)) ?? .oneHour
         hiddenSeries = Set((defaults.stringArray(forKey: "hiddenSeries") ?? [])

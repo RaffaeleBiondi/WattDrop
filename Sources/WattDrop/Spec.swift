@@ -84,9 +84,14 @@ enum Ref {
     static let cardRadius: CGFloat = 10
 
     // MARK: sections and rows
-    static let sectionFontSize: CGFloat = 11
-    static let sectionHeading: CGFloat = 16
-    static let sectionChevron: CGFloat = 9
+    static let sectionFontSize: CGFloat = 12
+    static let sectionHeading: CGFloat = 30
+    static let sectionInset: CGFloat = 12
+    static let sectionRadius: CGFloat = 9
+    static let sectionChevron: CGFloat = 10
+    /// Between one bar and the next, and below the contents of an open one.
+    static let barGap: CGFloat = 6
+    static let openGap: CGFloat = 8
     static let sectionRowGap: CGFloat = 6
     static let rowHeight: CGFloat = 24
     static let rowGap: CGFloat = 3
@@ -131,6 +136,8 @@ struct Palette {
     var muted: Color { Color(theme.secondaryText) }
     var track: Color { Color(theme.track) }
     var backdrop: Color { Color(theme.backdrop) }
+    func bar(hovered: Bool) -> Color { Color(hovered ? theme.barHover : theme.bar) }
+    var barEdge: Color { Color(theme.barEdge) }
     /// Handle and dashed marker on the pill.
     var marker: Color { theme == .dark ? .white.opacity(0.62) : .black.opacity(0.45) }
 }

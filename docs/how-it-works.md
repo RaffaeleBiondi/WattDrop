@@ -143,7 +143,7 @@ on the 340 pt panel, and the colours are in
 [`Tone.swift`](Sources/WattDropKit/Tone.swift) with a test for text contrast.
 
 ```bash
-swift test                                  # 305 tests, no hardware needed
+swift test                                  # 306 tests, no hardware needed
 ./build.sh                                  # bundle without installing
 
 .build/release/WattDrop --probe            # current reading, balance check, runtime
@@ -288,7 +288,7 @@ Sources/WattDrop/        the app
   SankeyView.swift        nodes, ribbons, labels
   AppDrawView.swift       runtime card and the per-app rows
   PowerMonitor.swift      reads on that cadence, feeds the panel and the item
-  CollapsibleSection.swift a heading that opens and closes
+  CollapsibleSection.swift a bar that pulls down to show a section
   HistoryView.swift       the history chart
   HardwareView.swift      the component rows
   InfoViews.swift         battery health, sleep blockers, time on battery

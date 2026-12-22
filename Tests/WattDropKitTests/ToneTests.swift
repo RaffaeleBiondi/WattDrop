@@ -33,6 +33,17 @@ final class ToneTests: XCTestCase {
         }
     }
 
+    func testHeadingsAreReadableAndStandOut() {
+        for theme in Theme.allCases {
+            for bar in [theme.bar, theme.barHover] {
+                XCTAssertGreaterThanOrEqual(theme.primaryText.contrast(with: bar), 7, "\(theme)")
+                XCTAssertGreaterThanOrEqual(theme.secondaryText.contrast(with: bar), minimum, "\(theme)")
+            }
+            XCTAssertLessThan(theme.bar.luminance, theme.backdrop.luminance, "sunk, not raised")
+            XCTAssertGreaterThan(theme.barEdge.contrast(with: theme.bar), 1.3, "\(theme)")
+        }
+    }
+
     /// A ribbon's number sits somewhere along the gradient between two tones.
     func testRibbonNumbersAreReadable() {
         for theme in Theme.allCases {
