@@ -1,0 +1,302 @@
+import Foundation
+import WattDropKit
+
+public protocol ChargeControlling: AnyObject {
+    func apply(_ s: ChargeSettings) throws -> ChargeStatus
+    func chargeToFullOnce(_ on: Bool) throws -> ChargeStatus
+    func status() -> ChargeStatus
+    func willSleep()
+    func didWake()
+    /// Puts back the limit there was before the helper.
+    func restoreOriginal() -> Bool
+}
+
+public protocol PowerReporting: AnyObject {
+    func report() throws -> PowerReport
+    /// Can be called at any time, also when nothing is running.
+    func stop()
+}
+
+/// The helper's side of the connection.
+///
+/// Everything it owns is touched on one serial queue only. When nobody is
+/// asking for anything and the fan is Apple's, nothing here runs at all.
+public final class HelperService: NSObject, NSXPCListenerDelegate {
+    /// How long the measuring goes on after the last report anybody read.
+    static let powerIdle: TimeInterval = 15
+    /// A charge or power call that never comes back would leave the fan held
+    /// with nobody watching it. After this long without a pass the helper gives
+    /// up on itself: launchd starts another, which gives the fan back first.
+    static let longestSilence: TimeInterval = 20
+    /// How long going to sleep waits for the queue.
+    private static let sleepPatience: TimeInterval = 3
+
+    private let queue: DispatchQueue
+    private let fan: FanController
+    private let charge: ChargeControlling
+    private let power: PowerReporting
+    private let admits: (uid_t) -> Bool
+    private let hung: () -> Void
+    private let tickEvery: TimeInterval
+    private let longestSilence: TimeInterval
+
+    private var ticking: DispatchSourceTimer?
+    private var watchdog: Watchdog?
+    private var powerStop: DispatchWorkItem?
+    private var sleep: SleepWatcher?
+
+    /// `queue` has to be serial. Anything `charge` or `power` does by itself, on
+    /// a timer for instance, belongs on it as well.
+    public convenience init(queue: DispatchQueue, fan: FanController, charge: ChargeControlling, power: PowerReporting) {
+        self.init(queue: queue, fan: fan, charge: charge, power: power,
+                  admits: ClientCheck.admits, hung: { _exit(EX_TEMPFAIL) })
+    }
+
+    init(queue: DispatchQueue, fan: FanController, charge: ChargeControlling, power: PowerReporting,
+         admits: @escaping (uid_t) -> Bool, hung: @escaping () -> Void,
+         tickEvery: TimeInterval = FanController.interval,
+         longestSilence: TimeInterval = HelperService.longestSilence) {
+        self.queue = queue
+        self.fan = fan
+        self.charge = charge
+        self.power = power
+        self.admits = admits
+        self.hung = hung
+        self.tickEvery = tickEvery
+        self.longestSilence = longestSilence
+    }
+
+    /// Gives the fan back, whatever an earlier helper left behind, and only then
+    /// starts to listen.
+    public func run(on listener: NSXPCListener) {
+        queue.sync {
+            fan.start()
+            keepTicking()
+        }
+        listener.delegate = self
+        listener.resume()
+    }
+
+    public func watchSleep() {
+        sleep = SleepWatcher(
+            queue: DispatchQueue(label: HelperContract.label + ".sleep"),
+            onSleep: { [weak self] in self?.willSleep() },
+            onWake: { [weak self] in self?.didWake() })
+    }
+
+    /// For a signal to end. The charge limit stays: it is meant to outlive this
+    /// process. False if the fan could not be confirmed back in time.
+    public func shutDown(within patience: TimeInterval = 3) -> Bool {
+        let done = DispatchSemaphore(value: 0)
+        var returned = false
+        queue.async { [self] in
+            power.stop()
+            let deadline = Date().addingTimeInterval(patience * 0.8)
+            // As before sleep: a renewal still on its way must not take the fan
+            // again in the last instant.
+            fan.willSleep()
+            returned = fan.release()
+            while !returned, Date() < deadline {
+                usleep(100_000)
+                returned = fan.release()
+            }
+            done.signal()
+        }
+        return done.wait(timeout: .now() + patience) == .success && returned
+    }
+
+    // MARK: - sleep
+
+    func willSleep() {
+        let done = DispatchSemaphore(value: 0)
+        queue.async { [self] in
+            fan.willSleep()
+            keepTicking()
+            charge.willSleep()
+            stopPower()
+            done.signal()
+        }
+        // The Mac waits for the answer, and goes to sleep without one in the end.
+        _ = done.wait(timeout: .now() + Self.sleepPatience)
+    }
+
+    func didWake() {
+        queue.async { [self] in
+            fan.didWake()
+            charge.didWake()
+        }
+    }
+
+    // MARK: - the timer
+
+    /// Runs the timer while the fan needs it, and only then.
+    private func keepTicking() {
+        guard fan.needsTicking else {
+            ticking?.cancel()
+            ticking = nil
+            watchdog = nil
+            return
+        }
+        guard ticking == nil else { return }
+        watchdog = Watchdog(limit: longestSilence, hung: hung)
+        let timer = DispatchSource.makeTimerSource(queue: queue)
+        timer.schedule(deadline: .now() + tickEvery, repeating: tickEvery, leeway: .milliseconds(100))
+        timer.setEventHandler { [weak self] in
+            guard let self else { return }
+            watchdog?.pat()
+            fan.tick()
+            keepTicking()
+        }
+        ticking = timer
+        timer.resume()
+    }
+
+    private func stopPower() {
+        powerStop?.cancel()
+        powerStop = nil
+        power.stop()
+    }
+
+    // MARK: - answering
+
+    public func listener(_ listener: NSXPCListener, shouldAcceptNewConnection connection: NSXPCConnection) -> Bool {
+        guard admits(connection.effectiveUserIdentifier) else { return false }
+        connection.exportedInterface = NSXPCInterface(with: WattDropHelperXPC.self)
+        connection.exportedObject = Session(service: self, user: connection.effectiveUserIdentifier)
+        connection.resume()
+        return true
+    }
+
+    /// Runs `work` on the queue and turns whatever comes of it into a reply.
+    fileprivate func answer<Answer: Encodable>(
+        _ user: uid_t, _ reply: @escaping (Data?, String?) -> Void, _ work: @escaping (HelperService) throws -> Answer
+    ) {
+        queue.async { [self] in
+            do {
+                // Asked again each time: with fast user switching, somebody else
+                // may be at the screen since the connection was made.
+                guard admits(user) else { throw Refusal.notAtTheScreen }
+                let answer = try work(self)
+                reply(try JSONEncoder().encode(answer), nil)
+            } catch {
+                reply(nil, error.localizedDescription)
+            }
+        }
+    }
+
+    fileprivate func setFan(_ command: FanCommand) throws -> FanStatus {
+        defer { keepTicking() }
+        return try fan.apply(command)
+    }
+
+    fileprivate func fanStatus() throws -> FanStatus { try fan.status() }
+    fileprivate func setCharge(_ settings: ChargeSettings) throws -> ChargeStatus { try charge.apply(settings) }
+    fileprivate func chargeToFullOnce(_ on: Bool) throws -> ChargeStatus { try charge.chargeToFullOnce(on) }
+    fileprivate func chargeStatus() -> ChargeStatus { charge.status() }
+
+    fileprivate func powerReport() throws -> PowerReport {
+        powerStop?.cancel()
+        let stop = DispatchWorkItem { [weak self] in self?.stopPower() }
+        powerStop = stop
+        queue.asyncAfter(deadline: .now() + Self.powerIdle, execute: stop)
+        return try power.report()
+    }
+
+    fileprivate func prepareForRemoval(_ user: uid_t, _ reply: @escaping (Bool) -> Void) {
+        queue.async { [self] in
+            guard admits(user) else { return reply(false) }
+            let fanReturned = fan.release()
+            keepTicking()
+            stopPower()
+            // Not short-circuited: one failing is no reason to skip the other.
+            let limitRestored = charge.restoreOriginal()
+            reply(fanReturned && limitRestored)
+        }
+    }
+}
+
+enum Refusal: LocalizedError {
+    case tooLarge, notUnderstood, notAtTheScreen
+
+    var errorDescription: String? {
+        switch self {
+        case .tooLarge: return "The request is too large."
+        case .notUnderstood: return "The request makes no sense."
+        case .notAtTheScreen: return "Only an administrator at the screen can control this Mac's hardware."
+        }
+    }
+}
+
+/// One connection. Checks what arrives before anything else sees it.
+private final class Session: NSObject, WattDropHelperXPC {
+    private let service: HelperService
+    private let user: uid_t
+
+    init(service: HelperService, user: uid_t) {
+        self.service = service
+        self.user = user
+    }
+
+    func version(reply: @escaping (Int) -> Void) { reply(HelperContract.version) }
+
+    func setFan(_ command: Data, reply: @escaping (Data?, String?) -> Void) {
+        service.answer(user, reply) { try $0.setFan(Self.decode(command)) }
+    }
+
+    func fanStatus(reply: @escaping (Data?, String?) -> Void) {
+        service.answer(user, reply) { try $0.fanStatus() }
+    }
+
+    func setCharge(_ settings: Data, reply: @escaping (Data?, String?) -> Void) {
+        service.answer(user, reply) { try $0.setCharge(Self.decode(settings)) }
+    }
+
+    func chargeToFullOnce(_ on: Bool, reply: @escaping (Data?, String?) -> Void) {
+        service.answer(user, reply) { try $0.chargeToFullOnce(on) }
+    }
+
+    func chargeStatus(reply: @escaping (Data?, String?) -> Void) {
+        service.answer(user, reply) { $0.chargeStatus() }
+    }
+
+    func powerReport(reply: @escaping (Data?, String?) -> Void) {
+        service.answer(user, reply) { try $0.powerReport() }
+    }
+
+    func prepareForRemoval(reply: @escaping (Bool) -> Void) {
+        service.prepareForRemoval(user, reply)
+    }
+
+    private static func decode<Request: Decodable>(_ data: Data) throws -> Request {
+        guard data.count <= HelperContract.maximumMessage else { throw Refusal.tooLarge }
+        do { return try JSONDecoder().decode(Request.self, from: data) } catch { throw Refusal.notUnderstood }
+    }
+}
+
+/// Notices from outside the queue that the queue has stopped moving.
+private final class Watchdog {
+    private let lock = NSLock()
+    private let timer: DispatchSourceTimer
+    /// Only runs while the Mac is awake, so a night's sleep is not a silence.
+    private var last = ProcessInfo.processInfo.systemUptime
+
+    init(limit: TimeInterval, hung: @escaping () -> Void) {
+        timer = DispatchSource.makeTimerSource(queue: .global(qos: .userInitiated))
+        timer.schedule(deadline: .now() + limit / 4, repeating: limit / 4, leeway: .milliseconds(100))
+        timer.setEventHandler { [weak self] in
+            guard let self, silence > limit else { return }
+            hung()
+        }
+        timer.resume()
+    }
+
+    deinit { timer.cancel() }
+
+    private var silence: TimeInterval {
+        lock.withLock { ProcessInfo.processInfo.systemUptime - last }
+    }
+
+    func pat() {
+        lock.withLock { last = ProcessInfo.processInfo.systemUptime }
+    }
+}
