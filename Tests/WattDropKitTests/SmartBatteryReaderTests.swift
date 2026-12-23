@@ -191,6 +191,24 @@ final class SmartBatteryReaderTests: XCTestCase {
         XCTAssertEqual(try XCTUnwrap(s.fullWh), 5.4 * 11.4, accuracy: 0.001)
     }
 
+    /// What a MacBook Pro M1 Pro (MacBookPro18,1) on macOS 27.0 published on
+    /// battery. Without the remaining charge, the runtime was "--".
+    func testRemainingChargeIsFoundUnderItsOtherName() throws {
+        var p: [String: Any] = [
+            "CurrentCapacity": 97, "MaxCapacity": 100, "ExternalConnected": false, "CycleCount": 587,
+            "BatteryData": ["RemainingCapacity": 6806, "FullChargeCapacity": 7399,
+                            "NominalChargeCapacity": 7643, "DesignCapacity": 8694],
+        ]
+        let s = SmartBatteryReader.snapshot(from: p, smc: SMCPower(adapter: 0, battery: -15.73))
+        XCTAssertEqual(try XCTUnwrap(s.remainingWh), 6.806 * 11.4, accuracy: 0.001)
+        XCTAssertEqual(RuntimeEstimate.format(RuntimeEstimate.seconds(remainingWh: s.remainingWh, load: s.systemLoad)),
+                       "4h 55m")
+
+        p["AppleRawCurrentCapacity"] = 6500
+        XCTAssertEqual(try XCTUnwrap(SmartBatteryReader.snapshot(from: p).remainingWh), 6.5 * 11.4, accuracy: 0.001,
+                       "the raw figure still comes first")
+    }
+
     func testPercentIsClamped() {
         let s = SmartBatteryReader.snapshot(from: props(current: 120))
         XCTAssertEqual(s.percent, 100)
