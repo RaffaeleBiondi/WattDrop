@@ -137,38 +137,30 @@ struct PageDivider: View {
     }
 }
 
-/// Stands where a control would be when the helper is not there to obey it.
-/// Draws nothing once it is.
+/// Says what the page lacks without the helper, and offers to install it.
 struct HelperNeededRow: View {
-    let state: HelperModel.State
-    /// What cannot be done, as in "Setting the fan speed".
+    @ObservedObject var helper: HelperModel
+    /// What cannot be done, as in "Measuring the whole CPU".
     let task: String
-
-    @Environment(\.openPage) private var openPage
+    let caption: String
 
     var body: some View {
-        if state != .ready {
-            PageCard {
-                PageRow(title: title, caption: caption) {
-                    if state == .missing || state == .outdated {
-                        Button(state == .missing ? "Set Up\u{2026}" : "Update\u{2026}") { openPage(.general) }
-                    }
-                }
+        switch helper.state {
+        case .missing: row("\(task) needs the helper", button: "Install\u{2026}")
+        case .outdated: row("\(task) needs the helper updated", button: "Update\u{2026}")
+        case .working:
+            PageCard { PageRow(title: "Waiting for macOS\u{2026}") { ProgressView().controlSize(.small) } }
+        // Not worth a line that would be gone in a moment.
+        case .unknown, .ready: EmptyView()
+        }
+    }
+
+    private func row(_ title: String, button: String) -> some View {
+        PageCard {
+            PageRow(title: title, caption: helper.problem ?? caption) {
+                Button(button) { Task { await helper.install() } }
             }
         }
-    }
-
-    private var title: String {
-        switch state {
-        case .unknown: "Looking for the helper\u{2026}"
-        case .working: "Setting up the helper\u{2026}"
-        case .outdated: "\(task) needs the helper updated"
-        case .missing, .ready: "\(task) needs the helper"
-        }
-    }
-
-    private var caption: String? {
-        state == .missing ? "Until it is installed, WattDrop only reads." : nil
     }
 }
 

@@ -26,6 +26,9 @@ struct PowerPage: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
+            HelperNeededRow(helper: helper, task: "Measuring the whole CPU",
+                            caption: "It also measures the Neural Engine, system processes and thermal throttling. "
+                                + "macOS asks for your password.")
             PageSection(title: PanelSections.hardware.title) {
                 if let hardware = data.hardware {
                     HardwareView(breakdown: hardware, width: width).padding(.top, 4)

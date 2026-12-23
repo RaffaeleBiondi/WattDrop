@@ -160,13 +160,15 @@ Without it everything else still works, and WattDrop only reads.
 
 1. Click the **drop in the menu bar**, then **Open WattDrop**.
 2. Choose **General** in the sidebar.
-3. Under **Helper**, click **Install…**
+3. Under **Helper**, click **Install…** The **Fan**, **Battery** and **Power** pages offer
+   it too, where they need it.
 
    <img src="docs/install-helper.png" width="640" alt="The General page, with the Install button next to Not installed">
 
 4. macOS asks for **your Mac's password**, the one you log in with. The window says
    *"WattDrop wants to install its helper, a small program that runs as administrator in
    the background"*. Type it and confirm. If the text says something else, cancel.
+
 5. The page now says **Installed and running**. Set the fan in **Fan** and the limit in
    **Battery**.
 

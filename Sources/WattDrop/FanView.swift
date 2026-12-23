@@ -58,6 +58,9 @@ struct FanPage: View {
     @Environment(\.colorScheme) private var scheme
     /// Commands not answered yet. Until they are, what is in force is old news.
     @State private var unanswered = 0
+    @State private var isOfferingHelper = false
+    /// Once is enough for each visit to the page. The notice stays.
+    @State private var hasOfferedHelper = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -74,6 +77,15 @@ struct FanPage: View {
         }
         .frame(maxWidth: 560, alignment: .leading)
         .task { await helper.refreshFan() }
+        .alert("Controlling the fan needs the helper", isPresented: $isOfferingHelper) {
+            Button(helper.state == .outdated ? "Update\u{2026}" : "Install\u{2026}", action: install)
+            Button("Not Now", role: .cancel) {}
+        } message: {
+            Text((helper.state == .outdated
+                    ? "The one installed belongs to another version of WattDrop. "
+                    : "It is a small program with administrator rights. ")
+                + "macOS asks for your password. Until then your choice is kept, but macOS controls the fan.")
+        }
     }
 
     // MARK: - what the fan is doing
@@ -199,6 +211,10 @@ struct FanPage: View {
         change { next in
             next.mode = mode
             if mode == .fixed, next.fixedRPM == nil, let limits { next.fixedRPM = next.speed(for: limits, now: rpm) }
+        }
+        if mode != .automatic, helper.state == .missing || helper.state == .outdated, !hasOfferedHelper {
+            hasOfferedHelper = true
+            isOfferingHelper = true
         }
     }
 

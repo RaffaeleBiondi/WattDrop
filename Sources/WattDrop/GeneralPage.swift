@@ -7,15 +7,42 @@ struct GeneralPage: View {
     @Binding var theme: Settings.Theme
     @Binding var chargeAlerts: Bool
     /// Asks the system each time: it can be changed in System Settings too.
-    var launchAtLogin: () -> Bool = { false }
-    var setLaunchAtLogin: (Bool) -> Void = { _ in }
+    private let launchAtLogin: () -> Bool
+    private let setLaunchAtLogin: (Bool) -> Void
 
     @Environment(\.colorScheme) private var scheme
     @State private var launches = false
     /// The system did not do as asked.
     @State private var launchRefused = false
+    @State private var showsAbout: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    /// `showsAbout` is where the page starts from, for renders.
+    init(helper: HelperModel, theme: Binding<Settings.Theme>, chargeAlerts: Binding<Bool>,
+         launchAtLogin: @escaping () -> Bool = { false }, setLaunchAtLogin: @escaping (Bool) -> Void = { _ in },
+         showsAbout: Bool = false) {
+        self.helper = helper
+        _theme = theme
+        _chargeAlerts = chargeAlerts
+        self.launchAtLogin = launchAtLogin
+        self.setLaunchAtLogin = setLaunchAtLogin
+        _showsAbout = State(initialValue: showsAbout)
+    }
 
     var body: some View {
+        // It is the last thing on the page, so what opens may be out of sight.
+        ScrollViewReader { scroll in
+            page.onChange(of: showsAbout) {
+                if showsAbout { withAnimation(animation) { scroll.scrollTo(Self.aboutID, anchor: .bottom) } }
+            }
+        }
+        .onAppear { launches = launchAtLogin() }
+    }
+
+    private static let aboutID = "about"
+    private var animation: Animation? { reduceMotion ? nil : .easeOut(duration: 0.18) }
+
+    private var page: some View {
         PageScaffold(title: "General") { _ in
             PageCard {
                 PageRow(title: "Theme") {
@@ -38,15 +65,39 @@ struct GeneralPage: View {
                 }
             }
             PageSection(title: "Helper") { HelperCard(helper: helper) }
-            PageSection(title: "About") { about }
+            aboutCard.id(Self.aboutID)
         }
-        .onAppear { launches = launchAtLogin() }
     }
 
     private func setLaunches(_ on: Bool) {
         setLaunchAtLogin(on)
         launches = launchAtLogin()
         launchRefused = launches != on
+    }
+
+    private var aboutCard: some View {
+        let palette = Palette(scheme)
+        return PageCard {
+            Button { withAnimation(animation) { showsAbout.toggle() } } label: {
+                PageRow(title: "About") {
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: Ref.sectionChevron, weight: .semibold))
+                        .foregroundStyle(palette.muted)
+                        .rotationEffect(.degrees(showsAbout ? 180 : 0))
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("About")
+            .accessibilityAddTraits(.isButton)
+            .accessibilityValue(showsAbout ? "expanded" : "collapsed")
+            .accessibilityAction { showsAbout.toggle() }
+            if showsAbout {
+                PageDivider()
+                about.padding(.vertical, 10)
+            }
+        }
     }
 
     private var about: some View {

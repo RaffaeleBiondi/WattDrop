@@ -22,7 +22,8 @@ enum WindowPreview {
             for page in WindowPage.allCases {
                 draw(content(page), size: size, theme: theme, to: "\(dir)/\(page.rawValue)-\(theme.rawValue).png")
             }
-            draw(GeneralPage(helper: helper(.missing), theme: .constant(theme), chargeAlerts: .constant(false)),
+            draw(GeneralPage(helper: helper(.missing), theme: .constant(theme), chargeAlerts: .constant(false),
+                             showsAbout: true),
                  size: detail(size), theme: theme, to: "\(dir)/general-no-helper-\(theme.rawValue).png")
             draw(OverviewPage(data: WindowData(snapshot: .onBattery), helper: helper(.missing)),
                  size: detail(size), theme: theme, to: "\(dir)/overview-no-data-\(theme.rawValue).png")
@@ -34,8 +35,8 @@ enum WindowPreview {
             draw(split(.general) {
                 GeneralPage(helper: helper(.missing), theme: .constant(.system), chargeAlerts: .constant(false))
             }, size: size, theme: theme, to: "\(dir)/general-install-\(theme.rawValue).png")
-            draw(HelperNeededRow(state: .missing, task: "Setting the fan speed").padding(PageStyle.inset),
-                 size: NSSize(width: 560, height: 110), theme: theme, to: "\(dir)/helper-row-\(theme.rawValue).png")
+            draw(PowerPage(data: data, helper: helper(.missing)),
+                 size: detail(size), theme: theme, to: "\(dir)/power-no-helper-\(theme.rawValue).png")
             for (name, sections, open) in panels {
                 draw(panel(sections, open), size: nil, theme: theme, to: "\(dir)/panel-\(name)-\(theme.rawValue).png")
             }
