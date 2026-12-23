@@ -581,7 +581,8 @@ enum Renderer {
 
         // Rows: real ones for --live (two samples a few seconds apart), a fixed
         // set otherwise so QA renders are reproducible.
-        var rows: [DrawRow] = Self.sampleRows(for: snapshot)
+        let appCount = value(named: "--apps", in: args).map { Int($0) } ?? Ref.appRowCount
+        var rows: [DrawRow] = Self.sampleRows(for: snapshot, apps: appCount)
         var runtime = RuntimeEstimate.format(
             RuntimeEstimate.seconds(remainingWh: snapshot.remainingWh, load: snapshot.systemLoad)
         )
@@ -656,7 +657,7 @@ enum Renderer {
     /// Stand-in rows so QA renders do not depend on what happens to be running.
     /// The apps are fixed; the remainder is computed from the state being drawn
     /// so a render never shows a 94 W system row under a 14 W load.
-    static func sampleRows(for snapshot: PowerSnapshot) -> [DrawRow] {
+    static func sampleRows(for snapshot: PowerSnapshot, apps count: Int = Ref.appRowCount) -> [DrawRow] {
         let apps = [
             DrawRow(id: 1, name: "Google Chrome", watts: 6.4, icon: nil, isSystem: false),
             DrawRow(id: 2, name: "Xcode", watts: 3.1, icon: nil, isSystem: false),
@@ -664,7 +665,7 @@ enum Renderer {
             DrawRow(id: 4, name: "Music", watts: 0.4, icon: nil, isSystem: false),
         ]
         let scale = min(1, snapshot.macLoad / 40)
-        let scaled = apps.map {
+        let scaled = apps.prefix(max(0, count)).map {
             DrawRow(id: $0.id, name: $0.name, watts: ($0.watts * scale * 10).rounded() / 10,
                     icon: nil, isSystem: false)
         }

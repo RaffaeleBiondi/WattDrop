@@ -81,6 +81,7 @@ struct ChargeText: Equatable {
 
 /// The list: the heaviest apps, then everything else the machine spends power
 /// on. The two together account for the Mac's own figure in the diagram above.
+/// It is only as tall as its rows, and the panel follows.
 struct AppDrawList: View {
     let rows: [DrawRow]
     let s: Scale
@@ -105,20 +106,14 @@ struct AppDrawList: View {
         max(rows.filter { !$0.isSystem }.map(\.watts).max() ?? 1, 0.001)
     }
 
-    /// Fixed so the panel does not resize as apps come and go.
-    private var rowsAreaHeight: CGFloat {
-        CGFloat(Ref.appRowCount + 1) * s(Ref.rowHeight) + CGFloat(Ref.appRowCount) * s(Ref.rowGap)
-    }
-
     var body: some View {
         VStack(alignment: .leading, spacing: s(Ref.rowGap)) {
             ForEach(rows) { row in
                 rowView(row)
                     .transition(.opacity.combined(with: .move(edge: .top)))
             }
-            Spacer(minLength: 0)
         }
-        .frame(width: s(Ref.contentWidth), height: rowsAreaHeight, alignment: .top)
+        .frame(width: s(Ref.contentWidth), alignment: .top)
     }
 
     private func rowView(_ row: DrawRow) -> some View {
