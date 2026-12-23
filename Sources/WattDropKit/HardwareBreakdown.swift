@@ -7,15 +7,6 @@ public enum HardwareComponent: String, Sendable, Equatable, CaseIterable {
     case unattributed
 }
 
-/// A fan's speed. Nothing reports a fan's wattage, so none is given.
-public struct FanReading: Equatable, Sendable {
-    public let rpm: Double
-
-    public init(rpm: Double) {
-        self.rpm = rpm
-    }
-}
-
 /// An SMC key that reports the power of one component.
 ///
 /// Apple documents none of these. A key earns a place in `verified` for one
@@ -116,7 +107,6 @@ public struct HardwareBreakdown: Equatable, Sendable {
     /// Always in the same order, so rows do not trade places as watts move,
     /// with the remainder last. Empty when there is no load to divide.
     public let rows: [HardwareRow]
-    public let fans: [FanReading]
     /// Components with no reading on this Mac.
     public let unavailable: [HardwareComponent]
     /// Components that may have a sensor which has not been identified. Their
@@ -138,7 +128,6 @@ public struct HardwareBreakdown: Equatable, Sendable {
         energy: EnergyReadings?,
         processes: ProcessCPUPower?,
         sensors: [HardwareComponent: Double] = [:],
-        fans: [FanReading] = [],
         isSettling: Bool = false,
         report: PowerReport? = nil
     ) {
@@ -175,7 +164,6 @@ public struct HardwareBreakdown: Equatable, Sendable {
         let found = Set(parts.map(\.component))
         unavailable = [.cpu, .gpu, .neuralEngine, .ssd, .wifi, .bluetooth].filter { !found.contains($0) }
         unidentified = [.memory, .display].filter { !found.contains($0) }
-        self.fans = fans
         self.isSettling = isSettling
         thermalPressure = report?.thermalPressure
 
@@ -226,10 +214,7 @@ public enum HardwareFormat {
         return share < 0.005 ? "<1%" : String(format: "%.0f%%", share * 100)
     }
 
-    /// Nil on a Mac with no fans.
-    public static func fans(_ fans: [FanReading]) -> String? {
-        guard !fans.isEmpty else { return nil }
-        guard fans.contains(where: { $0.rpm >= 0.5 }) else { return "Off" }
-        return fans.map { String(format: "%.0f", $0.rpm) }.joined(separator: " / ") + " rpm"
+    public static func fan(rpm: Double) -> String {
+        rpm < 0.5 ? "Off" : String(format: "%.0f rpm", rpm)
     }
 }

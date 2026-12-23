@@ -73,7 +73,6 @@ enum HardwarePreview {
 
     static func sample(_ state: String) -> HardwareBreakdown {
         let processes = ProcessCPUPower(performanceWatts: 9.65, efficiencyWatts: 1.63)
-        let fan = [FanReading(rpm: 2317)]
         switch state {
         case "report", "report-hot", "report-scaled":
             // This Mac with the helper: its own counters are frozen, the
@@ -83,25 +82,25 @@ enum HardwarePreview {
             return HardwareBreakdown(
                 macLoad: state == "report-scaled" ? 9 : 32.4,
                 energy: EnergyReadings(cpuCounter: .frozen, gpu: 2.4),
-                processes: processes, sensors: [.display: 3.7], fans: fan, report: report)
+                processes: processes, sensors: [.display: 3.7], report: report)
         case "whole":
             // An earlier macOS, where every counter works.
             return HardwareBreakdown(
                 macLoad: 32.4,
                 energy: EnergyReadings(cpuCounter: .working, cpu: 14.2, performanceCores: 11.9,
                                        efficiencyCores: 2.3, gpu: 3.1, neuralEngine: 0, memory: 1.4),
-                processes: processes, fans: [FanReading(rpm: 2317), FanReading(rpm: 2502)])
+                processes: processes)
         case "scaled":
             return HardwareBreakdown(
                 macLoad: 9, energy: EnergyReadings(cpuCounter: .frozen, gpu: 0.03),
-                processes: processes, fans: [FanReading(rpm: 0)])
+                processes: processes)
         case "settling":
             return HardwareBreakdown(
-                macLoad: 32.4, energy: nil, processes: processes, fans: fan, isSettling: true)
+                macLoad: 32.4, energy: nil, processes: processes, isSettling: true)
         default:
             return HardwareBreakdown(
                 macLoad: 32.4, energy: EnergyReadings(cpuCounter: .frozen, gpu: 2.4),
-                processes: processes, fans: fan)
+                processes: processes)
         }
     }
 
@@ -123,8 +122,7 @@ enum HardwarePreview {
             let rows = (breakdown?.rows ?? []).map {
                 "\($0.component.rawValue) \(String(format: "%.3f", $0.watts)) W (\(HardwareFormat.percent($0.share)))"
             }
-            print(String(format: "load %.2f W, app list %.2f W: ", load, listed) + rows.joined(separator: ", "),
-                  "fans", breakdown.flatMap { HardwareFormat.fans($0.fans) } ?? "none")
+            print(String(format: "load %.2f W, app list %.2f W: ", load, listed) + rows.joined(separator: ", "))
         }
         return breakdown ?? HardwareBreakdown(macLoad: 0, energy: nil, processes: nil)
     }

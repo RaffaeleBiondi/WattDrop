@@ -17,7 +17,6 @@ public final class HardwareSampler {
     struct Source {
         /// Nil where the system has no energy counters.
         let counters: (() -> [CounterValue])?
-        let fans: () -> [FanReading]
         let sensors: () -> [HardwareComponent: Double]
     }
 
@@ -76,7 +75,6 @@ public final class HardwareSampler {
             energy: readings,
             processes: processes,
             sensors: source.sensors(),
-            fans: source.fans(),
             // The counters only have to settle what the helper does not say.
             isSettling: report?.cpu == nil && source.counters != nil
                 && (readings?.cpuCounter ?? .undetermined) == .undetermined,
@@ -90,15 +88,8 @@ public final class HardwareSampler {
         let counters = EnergyCounters()
         let smc = SMCReader()
         let verified = PowerSensor.usable(on: Sysctl.string("hw.model") ?? "")
-        let fanCount = min(8, max(0, Int(smc?.double("FNum") ?? 0)))
         return Source(
             counters: counters.map { counters in { counters.read() } },
-            fans: {
-                (0..<fanCount).compactMap { index in
-                    guard let rpm = smc?.double("F\(index)Ac"), (0..<20_000).contains(rpm) else { return nil }
-                    return FanReading(rpm: rpm)
-                }
-            },
             sensors: {
                 var out: [HardwareComponent: Double] = [:]
                 for sensor in verified {

@@ -26,10 +26,6 @@ struct HardwareView: View {
             ForEach(breakdown.rows) { row in
                 HardwareRowView(row: row, in: breakdown, width: width)
             }
-            if let fans = HardwareFormat.fans(breakdown.fans) {
-                line("fanblades", breakdown.fans.count > 1 ? "Fans" : "Fan", fans,
-                     help: "Fan speed. No sensor reports what the fans use, so their power is in Unattributed.")
-            }
             if let pressure = breakdown.thermalPressure {
                 line("thermometer.medium", "Thermal pressure",
                      pressure.isThrottling ? "Slowing down to cool off" : "Not throttling",

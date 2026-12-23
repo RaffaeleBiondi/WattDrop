@@ -4,7 +4,7 @@ import SwiftUI
 /// The words for everything the fan can be doing.
 enum FanText {
     static func speed(_ rpm: Double?) -> String {
-        rpm.flatMap { HardwareFormat.fans([FanReading(rpm: $0)]) } ?? "\u{2013}"
+        rpm.map(HardwareFormat.fan(rpm:)) ?? "\u{2013}"
     }
 
     static func temperature(_ celsius: Double?) -> String {

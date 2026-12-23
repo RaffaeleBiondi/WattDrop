@@ -89,8 +89,8 @@ a USB-C port and M1/M2 Macs are handled but have not been tried on hardware.
 macOS 27 still lists the energy counters of the CPU, Neural Engine and memory, but
 they stand still for minutes. The app notices and falls back to the CPU energy of
 your own processes, labelled as such; system processes cannot be read without
-administrator rights, which the app does not have. The GPU counter works. The
-fans report a speed but no wattage. Everything else is in **Unattributed**.
+administrator rights, which the app does not have. The GPU counter works.
+Everything else, the fans included, is in **Unattributed**.
 
 The display has a row where its sensor is known, which so far is one model. On a
 Mac17,2, three swings of the brightness between 10% and 100% took the SMC key `PBLR`

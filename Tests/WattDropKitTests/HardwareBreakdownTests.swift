@@ -89,13 +89,6 @@ final class HardwareBreakdownTests: XCTestCase {
         XCTAssertEqual(b.unavailable, [.cpu, .gpu, .neuralEngine, .ssd, .wifi, .bluetooth])
     }
 
-    func testFansPassThroughWithoutWatts() {
-        let fans = [FanReading(rpm: 2317), FanReading(rpm: 0)]
-        let b = HardwareBreakdown(macLoad: 40, energy: nil, processes: nil, fans: fans)
-        XCTAssertEqual(b.fans, fans)
-        XCTAssertEqual(watts(b, .unattributed)!, 40, accuracy: 1e-9)
-    }
-
     func testVerifiedSensorsGetTheirRows() {
         let b = HardwareBreakdown(
             macLoad: 40, energy: energy(gpu: 2), processes: processes, sensors: [.display: 3, .memory: 1])
@@ -206,12 +199,9 @@ final class HardwareFormatTests: XCTestCase {
         XCTAssertEqual(HardwareFormat.percent(1), "100%")
     }
 
-    func testFans() {
-        XCTAssertNil(HardwareFormat.fans([]))
-        XCTAssertEqual(HardwareFormat.fans([FanReading(rpm: 2317.4)]), "2317 rpm")
-        XCTAssertEqual(HardwareFormat.fans([FanReading(rpm: 0)]), "Off")
-        XCTAssertEqual(HardwareFormat.fans([FanReading(rpm: 0), FanReading(rpm: 0)]), "Off")
-        XCTAssertEqual(HardwareFormat.fans([FanReading(rpm: 2317), FanReading(rpm: 2502)]), "2317 / 2502 rpm")
+    func testFan() {
+        XCTAssertEqual(HardwareFormat.fan(rpm: 2317.4), "2317 rpm")
+        XCTAssertEqual(HardwareFormat.fan(rpm: 0), "Off")
     }
 }
 
@@ -242,7 +232,7 @@ final class HardwareSamplerTests: XCTestCase {
 
     /// With the whole CPU in hand there is nothing to wait for.
     func testAReportSettlesTheSection() throws {
-        let sampler = HardwareSampler(open: { .init(counters: { [] }, fans: { [] }, sensors: { [:] }) })
+        let sampler = HardwareSampler(open: { .init(counters: { [] }, sensors: { [:] }) })
         sampler.start()
         XCTAssertTrue(try XCTUnwrap(sampler.sample(macLoad: 30, processes: nil, at: 0)).isSettling)
         let b = try XCTUnwrap(sampler.sample(macLoad: 30, processes: nil, report: PowerReport(cpu: 9), at: 0.1))
@@ -253,7 +243,7 @@ final class HardwareSamplerTests: XCTestCase {
     /// A too-early call has no new interval, and must not blank the rows.
     func testTooSoonKeepsTheLastReadings() throws {
         var values: [CounterValue] = [CounterValue(name: "GPU Energy", unit: "mJ", value: 0)]
-        let sampler = HardwareSampler(open: { .init(counters: { values }, fans: { [] }, sensors: { [:] }) })
+        let sampler = HardwareSampler(open: { .init(counters: { values }, sensors: { [:] }) })
         sampler.start()
         _ = sampler.sample(macLoad: 30, processes: nil, at: 0)
         values = [CounterValue(name: "GPU Energy", unit: "mJ", value: 6_000)]
@@ -266,7 +256,7 @@ final class HardwareSamplerTests: XCTestCase {
     /// Nothing measured before a stop may leak into the next opening.
     func testRestartForgetsTheBaseline() throws {
         var values: [CounterValue] = [CounterValue(name: "GPU Energy", unit: "mJ", value: 0)]
-        let sampler = HardwareSampler(open: { .init(counters: { values }, fans: { [] }, sensors: { [:] }) })
+        let sampler = HardwareSampler(open: { .init(counters: { values }, sensors: { [:] }) })
         sampler.start()
         _ = sampler.sample(macLoad: 30, processes: nil, at: 0)
         sampler.stop()
