@@ -1,0 +1,197 @@
+import AppKit
+import WattDropKit
+import SwiftUI
+
+/// Draws every page of the window from made-up data, light and dark:
+///
+///     WattDrop --render-window <dir> [--width 760] [--height 560]
+///
+/// `ImageRenderer` leaves out whatever AppKit draws, which here is the sidebar,
+/// the lists, the switches and the scroll views. So the pages go into a window
+/// that is never put on screen, and that is asked to draw itself.
+@MainActor
+enum WindowPreview {
+    /// Handles the option if it is there. Returns whether it was.
+    static func runIfRequested(_ args: [String]) -> Bool {
+        guard let dir = value(of: "--render-window", in: args) else { return false }
+        let size = NSSize(width: number(of: "--width", in: args) ?? WindowSize.initial.width,
+                          height: number(of: "--height", in: args) ?? WindowSize.initial.height)
+        // Needed for AppKit's controls, without a Dock icon or a menu.
+        NSApplication.shared.setActivationPolicy(.prohibited)
+        for theme in [Settings.Theme.light, .dark] {
+            for page in WindowPage.allCases {
+                draw(content(page), size: size, theme: theme, to: "\(dir)/\(page.rawValue)-\(theme.rawValue).png")
+            }
+            draw(GeneralPage(helper: helper(.missing), theme: .constant(theme), chargeAlerts: .constant(false)),
+                 size: detail(size), theme: theme, to: "\(dir)/general-no-helper-\(theme.rawValue).png")
+            draw(OverviewPage(data: WindowData(snapshot: .onBattery), helper: helper(.missing)),
+                 size: detail(size), theme: theme, to: "\(dir)/overview-no-data-\(theme.rawValue).png")
+            draw(menuBar(style: .iconAndPercent, sections: [.temperatures, .apps, .fan, .awake], open: .apps),
+                 size: detail(size), theme: theme, to: "\(dir)/menuBar-chosen-\(theme.rawValue).png")
+            draw(HelperNeededRow(state: .missing, task: "Setting the fan speed").padding(PageStyle.inset),
+                 size: NSSize(width: 560, height: 110), theme: theme, to: "\(dir)/helper-row-\(theme.rawValue).png")
+            for (name, sections, open) in panels {
+                draw(panel(sections, open), size: nil, theme: theme, to: "\(dir)/panel-\(name)-\(theme.rawValue).png")
+            }
+        }
+        return true
+    }
+
+    // MARK: - what is drawn
+
+    private static func content(_ page: WindowPage) -> some View {
+        MainWindowSample(navigation: WindowNavigation(fixed: page), helper: helper(.ready), data: data)
+    }
+
+    /// The same as `MainWindow`, with settings that are not the user's.
+    private struct MainWindowSample: View {
+        @ObservedObject var navigation: WindowNavigation
+        let helper: HelperModel
+        let data: WindowData
+
+        var body: some View {
+            switch navigation.page {
+            case .menuBar: split { menuBar(style: .iconOnly, sections: [], open: []) }
+            case .general:
+                split { GeneralPage(helper: helper, theme: .constant(.system), chargeAlerts: .constant(true)) }
+            case .history:
+                split { HistoryPageView(data: data, window: .constant(.day), hidden: .constant([])) }
+            default:
+                MainWindow(navigation: navigation, settings: .shared, helper: helper, data: data) {
+                    placeholder("Battery")
+                } fan: {
+                    placeholder("Fan")
+                } temperatures: {
+                    placeholder("Temperatures")
+                }
+            }
+        }
+
+        private func split(@ViewBuilder _ page: () -> some View) -> some View {
+            NavigationSplitView {
+                Sidebar(page: $navigation.page).navigationSplitViewColumnWidth(WindowSize.sidebar)
+                    .toolbar(removing: .sidebarToggle)
+            } detail: { page() }
+        }
+
+        private func placeholder(_ title: String) -> some View {
+            PageScaffold(title: title) { _ in MeasuringText() }
+        }
+    }
+
+    private static func menuBar(
+        style: Settings.MenuBarStyle, sections: [PanelSections], open: PanelSections
+    ) -> some View {
+        MenuBarPage(data: data, sections: .constant(sections), style: .constant(style),
+                    batteryIcon: .constant(false), open: open)
+    }
+
+    private static let panels: [(String, [PanelSections], PanelSections)] = [
+        ("bare", [], []),
+        ("chosen", [.temperatures, .apps, .fan, .awake], [.temperatures, .apps, .fan]),
+        ("everything", PanelLayout.canonical, []),
+    ]
+
+    private static func panel(_ sections: [PanelSections], _ open: PanelSections) -> some View {
+        PanelView(snapshot: data.snapshot, target: 0.8, floor: nil, showsMarkers: true, targetIsLimit: true,
+                  rows: data.rows, runtimeText: data.runtimeText, charge: data.charge, awake: data.awake,
+                  sections: sections, open: open, hottest: data.hottest, fanRPM: data.fanRPM)
+    }
+
+    // MARK: - made-up data
+
+    static let data: WindowData = {
+        var snapshot = PowerSnapshot.chargingWithPhone
+        snapshot.health = 92.6
+        snapshot.cycleCount = 87
+        snapshot.designCycleCount = 1000
+        snapshot.temperature = 31.4
+        return WindowData(
+            snapshot: snapshot,
+            rows: Renderer.sampleRows(for: snapshot),
+            runtimeText: RuntimeEstimate.format(
+                RuntimeEstimate.seconds(remainingWh: snapshot.remainingWh, load: snapshot.systemLoad)),
+            charge: ChargeText(ChargeEstimate(
+                percent: snapshot.percent, fullWh: snapshot.fullWh, watts: snapshot.batteryInput)),
+            session: BatterySession(
+                start: Date(timeIntervalSinceNow: -7800), startWh: 60, end: nil, latestWh: 42,
+                startedUnseen: false).summary(at: Date()),
+            awake: [AwakeRow(holder: .init(pid: 1, name: "VLC", reason: .display, since: nil),
+                             duration: "42m", icon: nil)],
+            history: HistoryPage(HistoryPreview.sampleDay(), window: .day),
+            hardware: HardwarePreview.sample("partial"),
+            hottest: 72, fanRPM: 2317)
+    }()
+
+    static func helper(_ state: HelperModel.State) -> HelperModel {
+        let isReady = state == .ready
+        return HelperModel(
+            state: state,
+            fan: isReady ? FanStatus(command: .automatic, limits: FanLimits(minimum: 2317, maximum: 6550),
+                                     rpm: 2317, hottest: 72) : nil,
+            charge: isReady ? ChargeStatus(settings: ChargeSettings(limit: 80), activity: .chargingToLimit,
+                                           registeredLimit: 80) : nil,
+            power: isReady ? PowerReport(thermalPressure: .nominal) : nil,
+            connection: Nobody())
+    }
+
+    /// Answers nothing, so that a render cannot reach a real helper.
+    private final class Nobody: HelperConnection {
+        private struct Absent: Error {}
+        func version() async -> Int? { nil }
+        func setFan(_ command: FanCommand) async throws -> FanStatus { throw Absent() }
+        func fanStatus() async throws -> FanStatus { throw Absent() }
+        func setCharge(_ settings: ChargeSettings) async throws -> ChargeStatus { throw Absent() }
+        func chargeToFullOnce(_ on: Bool) async throws -> ChargeStatus { throw Absent() }
+        func chargeStatus() async throws -> ChargeStatus { throw Absent() }
+        func powerReport() async throws -> PowerReport { throw Absent() }
+        func install() async throws { throw Absent() }
+        func uninstall() async throws { throw Absent() }
+    }
+
+    // MARK: - drawing
+
+    private static func detail(_ size: NSSize) -> NSSize {
+        NSSize(width: size.width - WindowSize.sidebar, height: size.height)
+    }
+
+    /// Without a size, as large as the view wants to be.
+    private static func draw(_ view: some View, size: NSSize?, theme: Settings.Theme, to path: String) {
+        let scheme: ColorScheme = theme == .dark ? .dark : .light
+        let host = NSHostingView(rootView: view.background { Palette(scheme).backdrop.ignoresSafeArea() })
+        let size = size ?? host.fittingSize
+        let window = NSWindow(contentRect: NSRect(origin: .zero, size: size),
+                              styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.appearance = theme.appearance
+        window.contentView = host
+        host.frame = NSRect(origin: .zero, size: size)
+        host.layoutSubtreeIfNeeded()
+        // Lists fill themselves in on the next turns of the run loop.
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.3))
+        let scale: CGFloat = 2
+        guard let rep = NSBitmapImageRep(
+            bitmapDataPlanes: nil, pixelsWide: Int(size.width * scale), pixelsHigh: Int(size.height * scale),
+            bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+            colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)
+        else { return }
+        rep.size = size
+        host.cacheDisplay(in: host.bounds, to: rep)
+        guard let png = rep.representation(using: .png, properties: [:]),
+              (try? png.write(to: URL(fileURLWithPath: path))) != nil
+        else {
+            FileHandle.standardError.write(Data("render failed: \(path)\n".utf8))
+            exit(1)
+        }
+        print("wrote \(path)")
+    }
+
+    private static func value(of option: String, in args: [String]) -> String? {
+        guard let i = args.firstIndex(of: option), i + 1 < args.count else { return nil }
+        return args[i + 1]
+    }
+
+    private static func number(of option: String, in args: [String]) -> CGFloat? {
+        value(of: option, in: args).flatMap(Double.init).map { CGFloat($0) }
+    }
+}

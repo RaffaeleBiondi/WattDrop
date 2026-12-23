@@ -80,6 +80,8 @@ struct AwakeView: View {
 struct BatterySessionView: View {
     let summary: BatterySession.Summary
     let s: Scale
+    /// Nil for the panel's own.
+    var width: CGFloat?
 
     @Environment(\.colorScheme) private var scheme
 
@@ -97,7 +99,7 @@ struct BatterySessionView: View {
         }
         .padding(.horizontal, s(Ref.runtimeInset))
         .padding(.vertical, s(8))
-        .frame(width: s(Ref.contentWidth), alignment: .leading)
+        .frame(width: width ?? s(Ref.contentWidth), alignment: .leading)
         .background(
             RoundedRectangle(cornerRadius: s(Ref.cardRadius), style: .continuous)
                 .fill(palette.surface(.neutral)))
@@ -125,7 +127,7 @@ struct BatterySessionView: View {
 }
 
 /// Icon, name, a quieter detail, and a figure at the far end.
-private struct InfoRow: View {
+struct InfoRow: View {
     let symbol: String
     var icon: NSImage?
     let name: String
