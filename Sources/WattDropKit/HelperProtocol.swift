@@ -5,7 +5,7 @@ public enum HelperContract {
     public static let label = "io.github.raffaelebiondi.wattdrop.helper"
     /// Raised whenever the helper's code changes. An installed helper with
     /// another version is replaced, which takes the password again.
-    public static let version = 4
+    public static let version = 5
     /// The helper's words for a Mac without a fan, which is no failure.
     public static let noFan = "This Mac has no fan that WattDrop can control."
     /// How long a fan command holds without being renewed. The app renews it

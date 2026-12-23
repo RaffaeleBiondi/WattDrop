@@ -286,8 +286,8 @@ Macs differ in how they report a fan's mode, and the helper goes by what it find
 - Apple's control reads 0, or 3 on an M1 Pro with its fans at rest. Any other mode that is
   not the helper's own counts as another program's.
 - An M1 Pro goes on giving the old mode for up to 225 ms after a new one was written. The
-  helper waits up to 0.4 seconds for it, and gives back a fan that never confirmed being
-  taken, whatever it reads.
+  helper waits up to 0.4 seconds for it, also before its first look when it starts, and
+  gives back a fan that never confirmed being taken, whatever it reads.
 
 A Mac whose fans have neither key counts as having none that can be controlled.
 

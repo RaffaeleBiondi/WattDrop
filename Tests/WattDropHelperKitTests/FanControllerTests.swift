@@ -590,6 +590,35 @@ final class FanControllerTests: XCTestCase {
         }
     }
 
+    /// The one before may have ended just after asking for the fan, with nothing
+    /// to see of it yet.
+    func testAHelperStartedRightAfterACrashStillGivesTheFanBack() {
+        let mac = FakeFans()
+        mac.lag = 0.225
+        _ = mac.setManual(true, fan: 0)
+        make(mac).start()
+        mac.wait(5)
+        XCTAssertEqual(mac.modes, [0])
+    }
+
+    /// Nothing adjusts it any more, so it must not stay slow while this retries.
+    func testAFanThatWillNotGoBackIsAtFullSpeedWithinOneRound() throws {
+        let mac = FakeFans(fans: 2)
+        var waited: TimeInterval = 0, slowFor: TimeInterval = 0
+        let fan = FanController(fans: mac.modes.indices.map { Fan(index: $0, limits: limits) },
+                                sensors: mac, writer: mac, now: { mac.clock }) {
+            waited += $0
+            if mac.targets != [6550, 6550] { slowFor = waited }
+            mac.wait($0)
+        }
+        _ = try fan.apply(.fixed(rpm: 4000))
+        mac.ignoresModes = true
+        waited = 0
+        XCTAssertFalse(fan.release())
+        XCTAssertEqual(mac.targets, [6550, 6550])
+        XCTAssertLessThan(slowFor, FanController.settling + 0.05)
+    }
+
     func testAModeNobodyKnowsIsNotTaken() throws {
         let mac = FakeFans(), fan = make(mac)
         mac.modes = [2]

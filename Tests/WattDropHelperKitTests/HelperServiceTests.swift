@@ -51,7 +51,7 @@ final class HelperServiceTests: XCTestCase {
     private func start(hung: @escaping () -> Void = {}, tickEvery: TimeInterval = 2, longestSilence: TimeInterval = 20,
                        writer: FanWriting? = nil, findable: @escaping () -> Bool = { true }) {
         let fan = FanController(fans: [Fan(index: 0, limits: FanLimits(minimum: 2317, maximum: 6550)!)],
-                                sensors: mac, writer: writer ?? mac)
+                                sensors: mac, writer: writer ?? mac, wait: mac.wait)
         service = HelperService(queue: queue, findFan: { findable() ? fan : nil }, charge: charge, power: power,
                                 lastResort: { [unowned self] in lock.withLock { lastResorts += 1 } },
                                 admits: { [unowned self] _ in lock.withLock { admitted } },

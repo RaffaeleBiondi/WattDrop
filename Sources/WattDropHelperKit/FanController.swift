@@ -105,9 +105,11 @@ public final class FanController {
     // MARK: - what can be asked
 
     /// A helper that crashed or was killed left the fan as it was, so the first
-    /// thing a new one does is give it back.
+    /// thing a new one does is give it back. It looks only once anything the last
+    /// one wrote has had time to show.
     public func start() {
         hasStarted = true
+        if !fans.isEmpty { wait(Self.settling) }
         giveBack()
     }
 
@@ -347,10 +349,10 @@ public final class FanController {
                 holder = .apple
                 return true
             }
-        }
-        for fan in fans where !FanMode.isApples(sensors.mode(fan: fan.index))
-            && sensors.target(fan: fan.index) != fan.limits.maximum {
-            _ = writer.setTarget(fan.limits.maximum, fan: fan.index)
+            for fan in fans where !FanMode.isApples(sensors.mode(fan: fan.index))
+                && sensors.target(fan: fan.index) != fan.limits.maximum {
+                _ = writer.setTarget(fan.limits.maximum, fan: fan.index)
+            }
         }
         return false
     }
