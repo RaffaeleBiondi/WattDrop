@@ -114,9 +114,38 @@ public final class SMCReader: SMCReading {
         return (Self.typeName(info.dataType), Int(info.dataSize), bytes)
     }
 
+    // MARK: - finding out what there is
+
+    /// How many keys the machine has, or nil if the SMC did not say.
+    ///
+    /// The one count that comes big-endian, unlike every other integer.
+    public var keyCount: Int? {
+        guard let raw = bytes("#KEY"), raw.count == 4 else { return nil }
+        return raw.reduce(0) { $0 << 8 | Int($1) }
+    }
+
+    /// The name of the key at a position, from 0 up to `keyCount`. Nil if there
+    /// is none, or if its name is not four printable characters.
+    public func key(at index: Int) -> String? {
+        guard let position = UInt32(exactly: index) else { return nil }
+        var input = ParamStruct()
+        input.data8 = Self.readKeyAtIndex
+        input.data32 = position
+        guard let out = call(input), out.result == 0 else { return nil }
+        let name = Self.typeName(out.key)
+        return name.count == 4 && name.utf8.allSatisfy { (0x20..<0x7F).contains($0) } ? name : nil
+    }
+
+    /// A key's type code, without reading its value.
+    public func type(of key: String) -> String? {
+        guard case .found(let info) = keyInfo(key) else { return nil }
+        return Self.typeName(info.dataType)
+    }
+
     // MARK: - plumbing
 
     private static let readBytes: UInt8 = 5
+    private static let readKeyAtIndex: UInt8 = 8
     private static let readKeyInfo: UInt8 = 9
 
     /// The SMC's own code for "no such key".
