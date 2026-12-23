@@ -5,7 +5,7 @@ private enum HardwareStyle {
     /// The Mac's blue. Every component shares it: the rows are named, so a
     /// colour each would only suggest a meaning that is not there.
     static let bar = Color(Tone.mac.base)
-    /// Efficiency cores, against the full blue of the performance ones.
+    /// Efficiency cores, against the full blue of the faster ones.
     static let efficiency = bar.opacity(0.55)
     static let unattributed = Color(Tone.neutral.base).opacity(0.6)
     static let track = Color.primary.opacity(0.08)
@@ -24,30 +24,40 @@ struct HardwareView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             ForEach(breakdown.rows) { row in
-                HardwareRowView(row: row, isScaled: breakdown.isScaled, width: width)
+                HardwareRowView(row: row, in: breakdown, width: width)
             }
-            if let fans = HardwareFormat.fans(breakdown.fans) { fanRow(fans) }
+            if let fans = HardwareFormat.fans(breakdown.fans) {
+                line("fanblades", breakdown.fans.count > 1 ? "Fans" : "Fan", fans,
+                     help: "Fan speed. No sensor reports what the fans use, so their power is in Unattributed.")
+            }
+            if let pressure = breakdown.thermalPressure {
+                line("thermometer.medium", "Thermal pressure",
+                     pressure.isThrottling ? "Slowing down to cool off" : "Not throttling",
+                     help: "Whether macOS is holding the chip back because of heat. It calls the present "
+                        + "state \u{201C}\(pressure.rawValue)\u{201D}.")
+            }
             if !breakdown.rows.isEmpty { footnote }
         }
         .frame(width: width, alignment: .leading)
     }
 
-    private func fanRow(_ speed: String) -> some View {
+    /// Something worth knowing that has no watts.
+    private func line(_ symbol: String, _ title: String, _ value: String, help: String) -> some View {
         HStack(spacing: 7) {
-            RowIcon(symbol: "fanblades")
-            Text(breakdown.fans.count > 1 ? "Fans" : "Fan")
+            RowIcon(symbol: symbol)
+            Text(title)
                 .foregroundStyle(HardwareStyle.text)
             Spacer(minLength: 8)
-            Text(speed)
+            Text(value)
                 .monospacedDigit()
                 .foregroundStyle(HardwareStyle.secondary)
         }
         .font(.system(size: 12))
         .contentShape(Rectangle())
-        .help("Fan speed. No sensor reports what the fans use, so their power is in Unattributed.")
+        .help(help)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(breakdown.fans.count > 1 ? "Fans" : "Fan")
-        .accessibilityValue(speed)
+        .accessibilityLabel(title)
+        .accessibilityValue(value)
     }
 
     /// Until the counters have run for a moment, what is missing is not known,
@@ -74,7 +84,17 @@ struct HardwareView: View {
 private struct HardwareRowView: View {
     let row: HardwareRow
     let isScaled: Bool
+    /// The display has a row of its own, so it is not in the remainder.
+    let hasDisplay: Bool
     let width: CGFloat
+    private let cores = CoreNames.current
+
+    init(row: HardwareRow, in breakdown: HardwareBreakdown, width: CGFloat) {
+        self.row = row
+        isScaled = breakdown.isScaled
+        hasDisplay = breakdown.rows.contains { $0.component == .display }
+        self.width = width
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
@@ -105,8 +125,8 @@ private struct HardwareRowView: View {
 
             if let split = row.split {
                 HStack(spacing: 12) {
-                    legend("P-cores", split.performanceWatts, HardwareStyle.bar)
-                    legend("E-cores", split.efficiencyWatts, HardwareStyle.efficiency)
+                    legend("\(cores.performance) cores", split.performanceWatts, HardwareStyle.bar)
+                    legend("\(cores.efficiency) cores", split.efficiencyWatts, HardwareStyle.efficiency)
                 }
             }
         }
@@ -172,10 +192,17 @@ private struct HardwareRowView: View {
         case (.memory, _):
             text = "The memory chips."
         case (.display, _):
-            text = "The display's backlight."
+            text = "The built-in display, from a sensor that follows its brightness. Whatever that "
+                + "sensor leaves out is in Unattributed."
         default:
             text = "The rest of what the Mac uses: everything without a row of its own, such as the "
-                + "display, SSD, wireless, fans and power conversion losses. Not an idle figure."
+                + (hasDisplay ? "" : "display, ")
+                + "SSD, wireless, fans and power conversion losses. Not an idle figure."
+        }
+        if row.split?.isEstimate == true {
+            text += " Only the total is measured. How it divides between \(cores.performance) and "
+                + "\(cores.efficiency) cores is an estimate, from the energy the kernel bills to "
+                + "processes on each."
         }
         if isScaled {
             text += " The sensors were read a moment apart and added up to more than the Mac's load, "
@@ -191,8 +218,8 @@ private struct HardwareRowView: View {
     private var spokenValue: String {
         var text = "\(spoken(row.watts)), \(HardwareFormat.percent(row.share)) of the Mac's load"
         if let split = row.split {
-            text += ". Performance cores \(spoken(split.performanceWatts)), "
-                + "efficiency cores \(spoken(split.efficiencyWatts))"
+            text += ". \(cores.performance) cores \(spoken(split.performanceWatts)), "
+                + "\(cores.efficiency) cores \(spoken(split.efficiencyWatts))"
         }
         return text
     }

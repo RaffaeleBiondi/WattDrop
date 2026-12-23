@@ -61,8 +61,9 @@ public final class HardwareSampler {
     /// - Parameters:
     ///   - macLoad: `PowerSnapshot.macLoad`.
     ///   - processes: `AppEnergySampler.cpuPower`, sampled just before.
+    ///   - report: the helper's latest, nil without one.
     public func sample(
-        macLoad: Double, processes: ProcessCPUPower?,
+        macLoad: Double, processes: ProcessCPUPower?, report: PowerReport? = nil,
         at time: TimeInterval = ProcessInfo.processInfo.systemUptime
     ) -> HardwareBreakdown? {
         guard let source else { return nil }
@@ -76,7 +77,10 @@ public final class HardwareSampler {
             processes: processes,
             sensors: source.sensors(),
             fans: source.fans(),
-            isSettling: source.counters != nil && (readings?.cpuCounter ?? .undetermined) == .undetermined
+            // The counters only have to settle what the helper does not say.
+            isSettling: report?.cpu == nil && source.counters != nil
+                && (readings?.cpuCounter ?? .undetermined) == .undetermined,
+            report: report
         )
     }
 
@@ -85,7 +89,7 @@ public final class HardwareSampler {
     private static func openHardware() -> Source {
         let counters = EnergyCounters()
         let smc = SMCReader()
-        let verified = PowerSensor.usable(on: hardwareModel())
+        let verified = PowerSensor.usable(on: Sysctl.string("hw.model") ?? "")
         let fanCount = min(8, max(0, Int(smc?.double("FNum") ?? 0)))
         return Source(
             counters: counters.map { counters in { counters.read() } },
@@ -105,12 +109,14 @@ public final class HardwareSampler {
             }
         )
     }
+}
 
-    private static func hardwareModel() -> String {
+enum Sysctl {
+    static func string(_ name: String) -> String? {
         var size = 0
-        guard sysctlbyname("hw.model", nil, &size, nil, 0) == 0, size > 0 else { return "" }
+        guard sysctlbyname(name, nil, &size, nil, 0) == 0, size > 0 else { return nil }
         var buffer = [CChar](repeating: 0, count: size)
-        guard sysctlbyname("hw.model", &buffer, &size, nil, 0) == 0 else { return "" }
+        guard sysctlbyname(name, &buffer, &size, nil, 0) == 0 else { return nil }
         return String(cString: buffer)
     }
 }

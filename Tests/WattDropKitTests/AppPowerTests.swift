@@ -575,3 +575,32 @@ final class SampleGuardTests: XCTestCase {
         XCTAssertEqual(sampleGuard.reconcile(glitch, previous: good).adapterPower, 46.8)
     }
 }
+
+final class SystemProcessTests: XCTestCase {
+
+    private func process(real: uid_t?, effective: uid_t?) -> ProcessSample {
+        ProcessSample(pid: 9, ppid: 1, name: "", energyNanojoules: 0, realUser: real, effectiveUser: effective)
+    }
+
+    func testWhatTheAppCanReadIsNeverTheSystems() {
+        XCTAssertTrue(process(real: 0, effective: 0).isSystem(besides: 501))
+        // WindowServer.
+        XCTAssertTrue(process(real: 0, effective: 88).isSystem(besides: 501))
+        XCTAssertFalse(process(real: 501, effective: 501).isSystem(besides: 501))
+        // loginwindow, which the app can read and lists already.
+        XCTAssertFalse(process(real: 0, effective: 501).isSystem(besides: 501))
+        // The user's own, with root's rights.
+        XCTAssertFalse(process(real: 501, effective: 0).isSystem(besides: 501))
+        XCTAssertFalse(process(real: nil, effective: nil).isSystem(besides: 501))
+        XCTAssertTrue(process(real: 501, effective: 501).isSystem(besides: nil))
+    }
+
+    /// Run as an ordinary user, everything readable is one's own.
+    func testReadAllKnowsWhoseProcessesTheyAre() throws {
+        try XCTSkipIf(geteuid() == 0)
+        let all = AppEnergySampler.readAll()
+        XCTAssertFalse(all.isEmpty)
+        XCTAssertFalse(all.contains { $0.isSystem(besides: geteuid()) })
+        XCTAssertEqual(all.first { $0.pid == getpid() }?.realUser, getuid())
+    }
+}

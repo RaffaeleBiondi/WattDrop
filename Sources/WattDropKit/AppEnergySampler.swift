@@ -13,10 +13,16 @@ public struct ProcessSample: Equatable, Sendable {
     /// `ri_proc_start_abstime`. Pids are reused, so it takes both to tell
     /// whether two samples are of the same process.
     public let startTime: UInt64
+    /// Who started the process, and whose rights it has. They differ for a few:
+    /// loginwindow is root's but acts as the user. Nil when they could not be
+    /// read.
+    public let realUser: uid_t?
+    public let effectiveUser: uid_t?
 
     public init(
         pid: Int32, ppid: Int32, name: String, energyNanojoules: UInt64,
-        performanceNanojoules: UInt64 = 0, startTime: UInt64 = 0
+        performanceNanojoules: UInt64 = 0, startTime: UInt64 = 0,
+        realUser: uid_t? = nil, effectiveUser: uid_t? = nil
     ) {
         self.pid = pid
         self.ppid = ppid
@@ -24,6 +30,20 @@ public struct ProcessSample: Equatable, Sendable {
         self.energyNanojoules = energyNanojoules
         self.performanceNanojoules = performanceNanojoules
         self.startTime = startTime
+        self.realUser = realUser
+        self.effectiveUser = effectiveUser
+    }
+
+    /// Whether the process is the system's, given who is at the screen: neither
+    /// started by them nor running with their rights.
+    ///
+    /// The effective user is what lets the app read a process, so whatever this
+    /// accepts is missing from the app's own list and never counted twice. Nil
+    /// at the login window, where every process is the system's.
+    public func isSystem(besides user: uid_t?) -> Bool {
+        guard let user else { return true }
+        guard let realUser, let effectiveUser else { return false }
+        return realUser != user && effectiveUser != user
     }
 }
 
@@ -41,10 +61,10 @@ public struct AppPower: Equatable, Sendable, Identifiable {
     }
 }
 
-/// CPU power of every process that can be read, together.
+/// CPU power of a set of processes, together.
 ///
-/// That is the user's own processes, not the whole CPU: WindowServer and the
-/// other system daemons are refused.
+/// In the app that is the user's own processes, not the whole CPU: WindowServer
+/// and the other system daemons are refused to it. The helper reads them all.
 public struct ProcessCPUPower: Codable, Equatable, Sendable {
     public let performanceWatts: Double
     public let efficiencyWatts: Double
@@ -58,7 +78,7 @@ public struct ProcessCPUPower: Codable, Equatable, Sendable {
     /// Only processes present in both samples count. One that started in
     /// between brings a counter covering its whole life, and one that exited
     /// takes its last few joules with it: a small loss, never a spike.
-    static func between(
+    public static func between(
         previous: [Int32: ProcessSample], current: [ProcessSample], interval: Double
     ) -> ProcessCPUPower? {
         guard interval > 0 else { return nil }
@@ -142,7 +162,7 @@ public enum AppPowerAggregator {
 ///
 /// `proc_pid_rusage` succeeds for processes the current user owns, which covers
 /// the apps a person actually runs; root-owned daemons are skipped rather than
-/// guessed at.
+/// guessed at. As root, in the helper, it succeeds for all of them.
 public final class AppEnergySampler {
     /// Shortest stretch worth measuring, in seconds. Over a few milliseconds
     /// the result says which process happened to be running, not what each app
@@ -216,13 +236,16 @@ public final class AppEnergySampler {
         out.reserveCapacity(pids.count)
         for pid in pids.prefix(Int(used) / MemoryLayout<Int32>.size) where pid > 0 {
             guard let usage = usage(pid) else { continue }
+            let info = shortInfo(pid)
             out.append(ProcessSample(
                 pid: pid,
-                ppid: parentPid(pid),
+                ppid: info.map { Int32(bitPattern: $0.pbsi_ppid) } ?? 0,
                 name: processName(pid),
                 energyNanojoules: usage.ri_energy_nj,
                 performanceNanojoules: usage.ri_penergy_nj,
-                startTime: usage.ri_proc_start_abstime
+                startTime: usage.ri_proc_start_abstime,
+                realUser: info?.pbsi_ruid,
+                effectiveUser: info?.pbsi_uid
             ))
         }
         return out
@@ -238,11 +261,11 @@ public final class AppEnergySampler {
         return result == 0 ? usage : nil
     }
 
-    private static func parentPid(_ pid: Int32) -> Int32 {
+    private static func shortInfo(_ pid: Int32) -> proc_bsdshortinfo? {
         var info = proc_bsdshortinfo()
         let size = Int32(MemoryLayout<proc_bsdshortinfo>.size)
         let got = proc_pidinfo(pid, PROC_PIDT_SHORTBSDINFO, 0, &info, size)
-        return got == size ? Int32(bitPattern: info.pbsi_ppid) : 0
+        return got == size ? info : nil
     }
 
     static func processName(_ pid: Int32) -> String {

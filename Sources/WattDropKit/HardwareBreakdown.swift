@@ -66,10 +66,14 @@ public struct HardwareRow: Equatable, Sendable, Identifiable {
     public struct Split: Equatable, Sendable {
         public let performanceWatts: Double
         public let efficiencyWatts: Double
+        /// The total is measured, and only divided in the proportion of what
+        /// the kernel billed to processes.
+        public let isEstimate: Bool
 
-        public init(performanceWatts: Double, efficiencyWatts: Double) {
+        public init(performanceWatts: Double, efficiencyWatts: Double, isEstimate: Bool = false) {
             self.performanceWatts = performanceWatts
             self.efficiencyWatts = efficiencyWatts
+            self.isEstimate = isEstimate
         }
     }
 
@@ -82,6 +86,22 @@ public struct HardwareRow: Equatable, Sendable, Identifiable {
     public let split: Split?
 
     public var id: HardwareComponent { component }
+}
+
+/// What this chip calls its two kinds of core. An M5 has "Super" ones where
+/// others have "Performance".
+public struct CoreNames: Equatable, Sendable {
+    public let performance: String
+    public let efficiency: String
+
+    public init(performance: String?, efficiency: String?) {
+        self.performance = performance.flatMap { $0.isEmpty ? nil : $0 } ?? "Performance"
+        self.efficiency = efficiency.flatMap { $0.isEmpty ? nil : $0 } ?? "Efficiency"
+    }
+
+    public static let current = CoreNames(
+        performance: Sysctl.string("hw.perflevel0.name"),
+        efficiency: Sysctl.string("hw.perflevel1.name"))
 }
 
 /// Where the Mac's own load goes, by component.
@@ -105,27 +125,36 @@ public struct HardwareBreakdown: Equatable, Sendable {
     public let isScaled: Bool
     /// The counters have not run long enough to say what is unavailable.
     public let isSettling: Bool
+    /// Nil without a helper to ask.
+    public let thermalPressure: ThermalPressure?
 
     /// - Parameters:
     ///   - macLoad: `PowerSnapshot.macLoad`, accessories already taken out.
     ///   - processes: stands in for the CPU when its counter cannot be used.
     ///   - sensors: watts from verified SMC sensors.
+    ///   - report: what the helper measured, nil without one.
     public init(
         macLoad: Double,
         energy: EnergyReadings?,
         processes: ProcessCPUPower?,
         sensors: [HardwareComponent: Double] = [:],
         fans: [FanReading] = [],
-        isSettling: Bool = false
+        isSettling: Bool = false,
+        report: PowerReport? = nil
     ) {
         var parts: [(component: HardwareComponent, watts: Double,
                      provenance: HardwareRow.Provenance, split: HardwareRow.Split?)] = []
+        func usable(_ watts: Double?) -> Double? {
+            watts.flatMap { $0.isFinite && $0 >= 0 ? $0 : nil }
+        }
         func add(_ component: HardwareComponent, _ watts: Double?) {
-            guard let watts, watts.isFinite, watts >= 0 else { return }
+            guard let watts = usable(watts) else { return }
             parts.append((component, watts, .measured, nil))
         }
 
-        if let cpu = energy?.cpu, cpu.isFinite, cpu >= 0 {
+        if let cpu = usable(report?.cpu) {
+            parts.append((.cpu, cpu, .measured, Self.split(cpu, like: report?.allProcesses)))
+        } else if let cpu = energy?.cpu, cpu.isFinite, cpu >= 0 {
             var split: HardwareRow.Split?
             if let p = energy?.performanceCores, let e = energy?.efficiencyCores {
                 split = .init(performanceWatts: p, efficiencyWatts: e)
@@ -136,8 +165,8 @@ public struct HardwareBreakdown: Equatable, Sendable {
                 performanceWatts: processes.performanceWatts,
                 efficiencyWatts: processes.efficiencyWatts)))
         }
-        add(.gpu, energy?.gpu)
-        add(.neuralEngine, energy?.neuralEngine)
+        add(.gpu, usable(energy?.gpu) ?? report?.gpu)
+        add(.neuralEngine, usable(report?.neuralEngine) ?? energy?.neuralEngine)
         // The counter covers the whole of memory by definition; a sensor only
         // as far as the experiment that verified it.
         add(.memory, energy?.memory ?? sensors[.memory])
@@ -148,6 +177,7 @@ public struct HardwareBreakdown: Equatable, Sendable {
         unidentified = [.memory, .display].filter { !found.contains($0) }
         self.fans = fans
         self.isSettling = isSettling
+        thermalPressure = report?.thermalPressure
 
         guard macLoad.isFinite, macLoad > 0 else {
             rows = []
@@ -166,11 +196,20 @@ public struct HardwareBreakdown: Equatable, Sendable {
                 provenance: part.provenance,
                 split: part.split.map {
                     .init(performanceWatts: $0.performanceWatts * scale,
-                          efficiencyWatts: $0.efficiencyWatts * scale)
+                          efficiencyWatts: $0.efficiencyWatts * scale,
+                          isEstimate: $0.isEstimate)
                 }
             )
         } + [HardwareRow(component: .unattributed, watts: remainder, share: remainder / macLoad,
                          provenance: .remainder, split: nil)]
+    }
+
+    /// Nil when no process used anything, which leaves no proportion to go by.
+    private static func split(_ cpu: Double, like processes: ProcessCPUPower?) -> HardwareRow.Split? {
+        guard let processes, processes.watts.isFinite, processes.watts > 0,
+              processes.performanceWatts >= 0, processes.efficiencyWatts >= 0 else { return nil }
+        let performance = cpu * processes.performanceWatts / processes.watts
+        return .init(performanceWatts: performance, efficiencyWatts: cpu - performance, isEstimate: true)
     }
 }
 

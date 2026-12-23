@@ -2,19 +2,78 @@ import AppKit
 import WattDropKit
 import SwiftUI
 
-/// One row of the per-app draw list, plus the system remainder.
+/// One row of the per-app draw list: an app, or what is not one.
 struct DrawRow: Identifiable, Equatable {
     let id: Int32
     let name: String
     let watts: Double
-    /// Nil for the system remainder, which uses a symbol instead.
+    /// Nil for the system's rows, which use a symbol instead.
     let icon: NSImage?
     let isSystem: Bool
+    var symbol = "gearshape.fill"
+    /// What exactly the figure covers.
+    var help: String?
 
     /// Icons are compared by identity: they never change for a given pid, and
     /// NSImage has no useful value equality.
     static func == (a: DrawRow, b: DrawRow) -> Bool {
         a.id == b.id && a.name == b.name && a.watts == b.watts && a.isSystem == b.isSystem
+            && a.help == b.help
+    }
+}
+
+extension DrawRow {
+    static func rows(_ list: DrawRows, icon: (Int32) -> NSImage?) -> [DrawRow] {
+        list.rows.map { row in
+            let help = explanation(row, in: list)
+            switch row.kind {
+            case .app(let pid, let name):
+                return DrawRow(id: row.id, name: name, watts: row.watts, icon: icon(pid),
+                               isSystem: false, help: help)
+            case .systemProcesses:
+                return DrawRow(id: row.id, name: "System processes", watts: row.watts, icon: nil,
+                               isSystem: true, help: help)
+            case .otherHardware:
+                return DrawRow(id: row.id, name: "Display & other hardware", watts: row.watts, icon: nil,
+                               isSystem: true, symbol: "laptopcomputer", help: help)
+            case .systemAndDisplay:
+                return DrawRow(id: row.id, name: "System & display", watts: row.watts, icon: nil,
+                               isSystem: true, help: help)
+            }
+        }
+    }
+
+    /// The rows below the apps are the ones people most often misread, so say
+    /// plainly what is in each.
+    private static func explanation(_ row: DrawRows.Row, in list: DrawRows) -> String {
+        var text: String
+        switch row.kind {
+        case .app(_, let name):
+            text = "\(name) \u{2013} CPU energy attributed to this app by the kernel"
+            if list.isScaled { text += "." }
+        case .systemProcesses:
+            text = "CPU energy the kernel bills to processes that are not yours, measured by "
+                + "WattDrop's helper. WindowServer, which draws the screen for every app, is here, "
+                + "and so is any part of an app that runs as a system user: it is counted here and "
+                + "not in the app's own row."
+        case .otherHardware:
+            text = "What is left once your apps and the system's processes are taken out: the "
+                + "display, GPU, Neural Engine, memory, SSD, wireless, fans, power conversion "
+                + "losses, and CPU energy billed to neither, such as that of programs that ran "
+                + "for only a moment. Not an idle figure."
+        case .systemAndDisplay:
+            text = AppDrawList.systemRowExplanation
+        }
+        let isRemainder = row.kind == .otherHardware || row.kind == .systemAndDisplay
+        if isRemainder, list.unlistedApps >= DrawRows.smallestApp {
+            text += " It includes \(Format.appWatts(list.unlistedApps)) of apps too small, or too "
+                + "far down, to be listed."
+        }
+        if list.isScaled {
+            text += " The readings were taken a moment apart and added up to more than the Mac's "
+                + "load, so the rows are scaled to fit it."
+        }
+        return text
     }
 }
 
@@ -80,7 +139,7 @@ struct ChargeText: Equatable {
 }
 
 /// The list: the heaviest apps, then everything else the machine spends power
-/// on. The two together account for the Mac's own figure in the diagram above.
+/// on. All of it together is the Mac's own figure in the diagram above.
 /// It is only as tall as its rows, and the panel follows.
 struct AppDrawList: View {
     let rows: [DrawRow]
@@ -126,7 +185,7 @@ struct AppDrawList: View {
                 if let icon = row.icon {
                     Image(nsImage: icon).resizable().interpolation(.high)
                 } else {
-                    Image(systemName: row.isSystem ? "gearshape.fill" : "app.dashed")
+                    Image(systemName: row.isSystem ? row.symbol : "app.dashed")
                         .resizable()
                         .scaledToFit()
                         .foregroundStyle(palette.muted)
@@ -157,7 +216,8 @@ struct AppDrawList: View {
             }
         }
         .contentShape(Rectangle())
-        .help(row.isSystem ? Self.systemRowExplanation : "\(row.name) \u{2013} CPU energy attributed to this app by the kernel")
+        .help(row.help ?? (row.isSystem ? Self.systemRowExplanation
+            : "\(row.name) \u{2013} CPU energy attributed to this app by the kernel"))
         .accessibilityElement(children: .combine)
     }
 }

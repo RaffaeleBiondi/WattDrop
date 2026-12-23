@@ -2,10 +2,14 @@ import AppKit
 import WattDropKit
 import SwiftUI
 
-/// Draws the hardware section offscreen, so that its look can be checked
-/// without opening the panel:
+/// Draws the hardware section, or the app list, offscreen, so that its look can
+/// be checked without opening the panel:
 ///
-///     WattDrop --render-hardware out.png --appearance light|dark [--live | --state whole|scaled|settling]
+///     WattDrop --render-hardware out.png --appearance light|dark
+///         [--live | --state whole|scaled|settling|report|report-hot|report-scaled] [--list]
+///
+/// With `--list` it is the app list in the same state, without the helper's
+/// report unless the state names it.
 @MainActor
 enum HardwarePreview {
 
@@ -13,14 +17,13 @@ enum HardwarePreview {
     static func runIfRequested(_ args: [String]) -> Bool {
         guard let path = value(of: "--render-hardware", in: args) else { return false }
         let isDark = value(of: "--appearance", in: args) != "light"
-        let breakdown = args.contains("--live")
-            ? live() : sample(value(of: "--state", in: args) ?? "partial")
+        let state = value(of: "--state", in: args) ?? "partial"
 
         // What the popover's material comes to over an ordinary desktop.
         let backdrop = isDark
             ? Color(red: 44 / 255, green: 45 / 255, blue: 53 / 255)
             : Color(red: 236 / 255, green: 236 / 255, blue: 240 / 255)
-        let view = HardwareView(breakdown: breakdown)
+        let view = section(state, args)
             .padding(13.5)
             .frame(width: 340)
             .background(backdrop)
@@ -39,6 +42,30 @@ enum HardwarePreview {
         return true
     }
 
+    @ViewBuilder private static func section(_ state: String, _ args: [String]) -> some View {
+        if args.contains("--list") {
+            AppDrawList(rows: DrawRow.rows(sampleList(state)) { _ in nil }, s: Scale(panelWidth: Ref.width))
+        } else {
+            HardwareView(breakdown: args.contains("--live") ? live() : sample(state))
+        }
+    }
+
+    private static let report = PowerReport(
+        cpu: 16.8, gpu: 2.4, neuralEngine: 0, thermalPressure: .nominal,
+        systemProcesses: ProcessCPUPower(performanceWatts: 2.1, efficiencyWatts: 1.7),
+        allProcesses: ProcessCPUPower(performanceWatts: 11.75, efficiencyWatts: 3.33))
+
+    /// Two apps too many for the list, so that the remainder has some to hold.
+    static func sampleList(_ state: String) -> DrawRows {
+        let apps: [(String, Double)] = [
+            ("Google Chrome", 6.4), ("Xcode", 3.1), ("Slack", 1.2), ("Music", 0.4), ("Mail", 0.2), ("Notes", 0.03)]
+        return DrawRows(
+            apps: apps.enumerated().map { AppPower(pid: Int32($0.offset + 1), name: $0.element.0, watts: $0.element.1) },
+            limit: Ref.appRowCount,
+            systemProcesses: state.hasPrefix("report") ? report.systemProcesses?.watts : nil,
+            macLoad: state.hasSuffix("scaled") ? 9 : 32.4)
+    }
+
     private static func value(of option: String, in args: [String]) -> String? {
         guard let i = args.firstIndex(of: option), i + 1 < args.count else { return nil }
         return args[i + 1]
@@ -48,6 +75,15 @@ enum HardwarePreview {
         let processes = ProcessCPUPower(performanceWatts: 9.65, efficiencyWatts: 1.63)
         let fan = [FanReading(rpm: 2317)]
         switch state {
+        case "report", "report-hot", "report-scaled":
+            // This Mac with the helper: its own counters are frozen, the
+            // display has a verified sensor.
+            var report = report
+            if state == "report-hot" { report.thermalPressure = .heavy }
+            return HardwareBreakdown(
+                macLoad: state == "report-scaled" ? 9 : 32.4,
+                energy: EnergyReadings(cpuCounter: .frozen, gpu: 2.4),
+                processes: processes, sensors: [.display: 3.7], fans: fan, report: report)
         case "whole":
             // An earlier macOS, where every counter works.
             return HardwareBreakdown(

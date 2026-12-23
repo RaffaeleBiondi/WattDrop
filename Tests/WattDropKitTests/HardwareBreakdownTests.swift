@@ -103,16 +103,80 @@ final class HardwareBreakdownTests: XCTestCase {
         XCTAssertTrue(b.unidentified.isEmpty)
         XCTAssertEqual(watts(b, .unattributed)!, 24, accuracy: 1e-9)
     }
+
+    // MARK: with the helper's report
+
+    private let report = PowerReport(
+        cpu: 16, gpu: 5, neuralEngine: 0.5, thermalPressure: .heavy,
+        systemProcesses: ProcessCPUPower(performanceWatts: 1, efficiencyWatts: 2),
+        allProcesses: ProcessCPUPower(performanceWatts: 9, efficiencyWatts: 3))
+
+    func testAReportGivesTheWholeCPU() throws {
+        let b = HardwareBreakdown(macLoad: 40, energy: energy(gpu: 2), processes: processes,
+                                  sensors: [.display: 3], report: report)
+        XCTAssertEqual(b.rows.map(\.component), [.cpu, .gpu, .neuralEngine, .display, .unattributed])
+        XCTAssertEqual(b.rows[0].provenance, .measured)
+        XCTAssertEqual(b.rows[0].watts, 16, accuracy: 1e-9)
+        XCTAssertEqual(b.rows[0].split, .init(performanceWatts: 12, efficiencyWatts: 4, isEstimate: true))
+        // The GPU keeps its own counter while that works.
+        XCTAssertEqual(watts(b, .gpu), 2)
+        XCTAssertEqual(watts(b, .neuralEngine), 0.5)
+        XCTAssertEqual(watts(b, .unattributed)!, 18.5, accuracy: 1e-9)
+        XCTAssertEqual(b.unavailable, [.ssd, .wifi, .bluetooth])
+        XCTAssertEqual(b.thermalPressure, .heavy)
+    }
+
+    func testTheGPUFallsBackToTheReport() {
+        XCTAssertEqual(watts(HardwareBreakdown(macLoad: 40, energy: energy(), processes: nil, report: report), .gpu), 5)
+        XCTAssertEqual(watts(HardwareBreakdown(macLoad: 40, energy: energy(gpu: .nan), processes: nil, report: report), .gpu), 5)
+    }
+
+    /// The first report has started to measure and knows nothing yet.
+    func testAnEmptyReportChangesNothing() {
+        let without = HardwareBreakdown(macLoad: 40, energy: energy(gpu: 2), processes: processes)
+        XCTAssertEqual(HardwareBreakdown(macLoad: 40, energy: energy(gpu: 2), processes: processes,
+                                         report: PowerReport()), without)
+        XCTAssertNil(without.thermalPressure)
+    }
+
+    /// No proportion to go by, or a nonsensical one, is no split, not an even one.
+    func testNoSplitWithoutProcesses() {
+        for all in [nil, ProcessCPUPower(performanceWatts: 0, efficiencyWatts: 0),
+                    ProcessCPUPower(performanceWatts: 3, efficiencyWatts: -1),
+                    ProcessCPUPower(performanceWatts: .nan, efficiencyWatts: 1)] {
+            let b = HardwareBreakdown(macLoad: 40, energy: nil, processes: processes,
+                                      report: PowerReport(cpu: 16, allProcesses: all))
+            XCTAssertEqual(b.rows[0].watts, 16)
+            XCTAssertNil(b.rows[0].split)
+        }
+    }
+
+    func testScalingKeepsTheSplitAnEstimate() {
+        let b = HardwareBreakdown(macLoad: 8.25, energy: nil, processes: nil,
+                                  report: PowerReport(cpu: 16, neuralEngine: 0.5, allProcesses: report.allProcesses))
+        XCTAssertTrue(b.isScaled)
+        XCTAssertEqual(b.rows[0].split, .init(performanceWatts: 6, efficiencyWatts: 2, isEstimate: true))
+        XCTAssertEqual(b.rows.reduce(0) { $0 + $1.watts }, 8.25, accuracy: 1e-9)
+    }
+
+    func testCoreNames() {
+        XCTAssertEqual(CoreNames(performance: "Super", efficiency: nil),
+                       CoreNames(performance: "Super", efficiency: "Efficiency"))
+        XCTAssertEqual(CoreNames(performance: "", efficiency: "").performance, "Performance")
+    }
 }
 
 final class PowerSensorTests: XCTestCase {
 
-    /// The candidates are recorded but proved for no Mac, so nothing may read
-    /// them. Whoever fills this table has to change this test, and say why.
-    func testNoSensorIsVerifiedYet() {
-        XCTAssertTrue(PowerSensor.verified.isEmpty)
-        XCTAssertEqual(PowerSensor.candidates.map(\.key), ["PBLR", "PZD1"])
-        for model in ["Mac17,2", "Mac14,7", ""] {
+    /// PBLR was proved on an M5 MacBook Pro by three swings of the brightness,
+    /// which moved it and no other power key. PZD1 is still only a guess, so
+    /// nothing may read it. Whoever changes this table has to change this test,
+    /// and say why.
+    func testOnlyTheDisplayIsVerified() {
+        XCTAssertEqual(PowerSensor.verified, [PowerSensor(component: .display, key: "PBLR", model: "Mac17,2")])
+        XCTAssertEqual(PowerSensor.candidates.map(\.key), ["PZD1"])
+        XCTAssertEqual(PowerSensor.usable(on: "Mac17,2").map(\.key), ["PBLR"])
+        for model in ["Mac14,7", ""] {
             XCTAssertTrue(PowerSensor.usable(on: model).isEmpty)
         }
     }
@@ -174,6 +238,16 @@ final class HardwareSamplerTests: XCTestCase {
         let b = try XCTUnwrap(sampler.sample(
             macLoad: 30, processes: ProcessCPUPower(performanceWatts: 4, efficiencyWatts: 1), at: 3))
         XCTAssertEqual(b.rows.reduce(0) { $0 + $1.watts }, 30, accuracy: 1e-6)
+    }
+
+    /// With the whole CPU in hand there is nothing to wait for.
+    func testAReportSettlesTheSection() throws {
+        let sampler = HardwareSampler(open: { .init(counters: { [] }, fans: { [] }, sensors: { [:] }) })
+        sampler.start()
+        XCTAssertTrue(try XCTUnwrap(sampler.sample(macLoad: 30, processes: nil, at: 0)).isSettling)
+        let b = try XCTUnwrap(sampler.sample(macLoad: 30, processes: nil, report: PowerReport(cpu: 9), at: 0.1))
+        XCTAssertFalse(b.isSettling)
+        XCTAssertEqual(b.rows.first?.watts, 9)
     }
 
     /// A too-early call has no new interval, and must not blank the rows.
