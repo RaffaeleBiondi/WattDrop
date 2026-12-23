@@ -11,9 +11,15 @@ Each source is used for what it is actually good at:
 | **`AppleSmartBattery`** | health, cycles, temperature, adapter identity, pack capacity | ~60 s |
 | **SMC** (`D<n>JV`, `D<n>JI`) | watts out of each port | ~1 s |
 | **IORegistry** (USB, ports) | what is plugged in | when a port changes |
-| **`proc_pid_rusage`** | per-process energy, CPU row | 3 s, section open |
-| **IOReport** | GPU, and the CPU where its counter works | 3 s, section open |
-| **IOPMLib** | what prevents sleep | 5 s, section open |
+| **SMC** (`T…`, `F<n>Ac`) | temperatures, fan speed | 2 s, on screen |
+| **SMC** (`PBLR`) | display watts, on a Mac17,2 only | 3 s, on screen |
+| **`proc_pid_rusage`** | per-process energy, CPU row | 3 s, on screen |
+| **IOReport** | GPU, and the CPU where its counter works | 3 s, on screen |
+| **IOPMLib** | what prevents sleep | 5 s, on screen |
+| **The helper**, if installed | whole CPU, Neural Engine, thermal pressure, system processes | 3 s, on screen |
+
+"On screen" means in an open section of the panel or on the page of the window you are
+looking at.
 
 The obvious approach — read `AppleSmartBattery`'s `PowerTelemetryData` — turns
 out to republish only about **once a minute**, which is useless for a live
@@ -27,18 +33,19 @@ Only as often as something on screen can show the result:
 
 | State | Flows and ports | Process scan |
 | --- | --- | --- |
-| Panel open | 1 s | 3 s, if a section needs it |
+| Panel or window on screen | 1 s | 3 s, if a section or page needs it |
 | Closed, item shows watts | 3 s | baseline once a minute, if a section needs it |
 | Closed, icon or percentage | 15 s | baseline once a minute, if a section needs it |
 | Display asleep | paused | paused |
 
 `MonitoringPlan` decides all of this in one place. "Draw by app" and the hardware
-breakdown need the process scan and share it. The history has no timer: it stores
+breakdown need the process scan and share it. A window that is minimised or fully covered
+counts as closed. The history has no timer: it stores
 the readings above, so it has a gap wherever the display was asleep.
 
 Cable and charge changes arrive as IOPowerSources notifications in every state,
 so the icon and the marker alerts do not wait for the next read. What can be out
-of date with the panel closed is the wattage in the item's tooltip, by up to
+of date with both closed is the wattage in the item's tooltip, by up to
 about 20 s. Every timer carries a tolerance, so macOS can fold its wakeups into
 others.
 
@@ -82,8 +89,41 @@ a USB-C port and M1/M2 Macs are handled but have not been tried on hardware.
 macOS 27 still lists the energy counters of the CPU, Neural Engine and memory, but
 they stand still for minutes. The app notices and falls back to the CPU energy of
 your own processes, labelled as such; system processes cannot be read without
-administrator rights, which WattDrop does not ask for. The GPU counter works. The
+administrator rights, which the app does not have. The GPU counter works. The
 fans report a speed but no wattage. Everything else is in **Unattributed**.
+
+The display has a row where its sensor is known, which so far is one model. On a
+Mac17,2, three swings of the brightness between 10% and 100% took the SMC key `PBLR`
+from 0.27 W to 5.3 W and back, and moved none of the other 52 power keys. Apple
+documents none of them, and the same letters can mean something else on another Mac, so
+there the display stays in Unattributed.
+
+With the helper, the CPU row is the whole CPU, measured by macOS's `powermetrics`, and
+the Neural Engine gets a row. How the CPU's watts divide between the two kinds of core
+is an estimate, in the proportion the kernel bills to processes. `powermetrics` also
+gives the thermal pressure, which says whether heat is slowing the chip down. Without
+the helper the Power page shows the coarser thermal state macOS tells every app.
+
+### Temperatures
+
+The app asks the SMC for its list of keys and reads every one that holds a temperature,
+so a Mac nobody has looked at still shows all its sensors. Readings outside 10–130 °C are
+left out: such a sensor is off, or is not a thermometer.
+
+Apple documents none of these keys and changes their meaning with every chip. A sensor
+gets a name only where someone has established one for that chip, and otherwise keeps its
+code. The names come from:
+
+- [exelban/stats](https://github.com/exelban/stats), its list of sensors;
+- [aurora-silicon/linux](https://github.com/aurora-silicon/linux), its device trees,
+  whose authors loaded one cluster at a time, which macOS does not allow;
+- [MiikaLaurila/mac-temp-sensor-analysis](https://github.com/MiikaLaurila/mac-temp-sensor-analysis),
+  which found that sensors on an M5 share a core.
+
+On the M5 here, only the `Te` keys cooled when the efficiency cores alone eased off, so
+those are the efficiency cores and the `Tp` keys the super cores. A name says which
+cluster a sensor sits on. The numbers follow the order of the keys, not Apple's
+numbering of the cores.
 
 ### Draw by app
 
@@ -101,8 +141,8 @@ power closely but captures roughly half of it: the rest is the SoC overhead,
 memory and regulator losses that a higher clock induces but which are not billed
 to any one task. At idle the apps account for 10–25% of system draw.
 
-So the list does not pretend apps sum to the wall figure. Whatever is not
-attributable to an app is shown as a **System & display** row, and it is usually
+So the list does not pretend apps sum to the wall figure. Without the helper, whatever
+is not attributable to an app is shown as a **System & display** row, and it is usually
 the largest number on screen.
 
 **That row is not an idle figure**, which is the easiest thing to misread about
@@ -113,6 +153,11 @@ it was using 52% of a core while the whole app list totalled 2.6 W against a
 31 W system load. The row also carries the display, the GPU, every other
 root-owned daemon, and the roughly half of app power that `ri_energy_nj` does
 not bill. A machine reading 30 W here is working, not resting.
+
+The helper runs as root and can read every process. With it the row splits in two:
+**System processes**, WindowServer included, and **Display & other hardware**, which is
+what is left. That is CPU energy only, as for the apps, so the second row still carries
+what the kernel does not bill.
 
 The bars compare apps only with each other, since letting the remainder set the
 scale would flatten them all to nothing.
@@ -133,8 +178,119 @@ systemLoad = adapterPower - batteryPower        (battery positive = charging)
 which is the same identity Apple's own telemetry satisfies, and the same one
 the sample state obeys: `87.77 - (-16.92) = 104.69`.
 
-Everything is read-only. The app opens the SMC user client for reading and never
-writes a key. It makes no network connections.
+The app itself is read-only. It opens the SMC user client for reading and never writes
+a key, and the code that can write is not linked into it. It makes no network
+connections.
+
+## The helper
+
+Fan control, the charge limit and the readings above need root. They live in a separate
+program, `WattDropHelper`, which is not installed until you ask for it in the General
+page.
+
+**What it was tried on.** One MacBook Pro M5 (Mac17,2) with macOS 27.3. There the
+mechanisms for the fan and the charge limit were tried by hand. Fan and charge control
+through the finished helper have not been tried on real hardware yet, only in tests with
+stand-ins. Other Macs are untested.
+
+### How it is installed
+
+macOS asks for an administrator password. A short script then copies the helper from the
+app to `/Library/PrivilegedHelperTools`, writes a LaunchDaemon to
+`/Library/LaunchDaemons` and starts it. Both files are named
+`io.github.raffaelebiondi.wattdrop.helper` and belong to root. launchd starts the helper
+at boot, and again if it crashes. A helper from another version is not used until it is
+replaced, which takes the password again.
+
+Removing it gives the fan back, restores the charge limit from before the helper, and
+deletes the two files. If another program has set a limit since, that one stays.
+
+### What it accepts, and from whom
+
+The app talks to it over XPC. It can ask for eight things: the helper's version, to set
+the fan or read its state, to set the charge limit, charge to 100% once or read the
+charge state, a power report, and to put everything back before removal. No request can
+name an SMC key, a file or a command. Every value is checked again on the helper's side,
+and requests over 16 KB are refused.
+
+It writes two SMC keys per fan, the mode and the target speed, and macOS's setting for
+the charge limit. It keeps one small file, readable only by root, with what was asked and
+the limit to restore.
+
+It obeys only the user at the screen, and only if they are an administrator, checked
+again at each order.
+
+**The known limit.** A helper would normally also check the code signature of whoever is
+calling. WattDrop is signed ad hoc, without a developer certificate, and such a signature
+proves nothing about who made a program. So any other program running as that same user
+can ask the helper for the same things. What it could do is bounded: change the fan
+within its limits and above the safety floor, change the charge limit, which can run the
+battery down to 20%, and read power figures. If that is too much, do not install the helper.
+
+### The fan
+
+**Auto** is Apple's control. **Fixed** holds a speed. **Curve** has two to eight points
+and follows the hottest CPU or GPU sensor; below its first point the fan is Apple's,
+which is the only way it can stop.
+
+A command is a lease of 10 seconds, which the app renews every 3. If the app quits, hangs
+or crashes, the lease runs out and the fan goes back to Apple's control. Quitting asks for
+that at once. The app takes the fan again at its next launch if you had left it on Fixed or
+Curve.
+
+While it holds the fan, the helper looks every 2 seconds:
+
+- From 82 °C a floor rises in a straight line, from the slowest speed to full speed at
+  95 °C, and wins over whatever was asked. After 5 seconds at 95 °C the fan stays at full
+  speed until the chip is below 92 °C.
+- Speeding up is immediate. Slowing down is gradual, and the curve follows the temperature
+  down only once it has fallen by 3 °C.
+- The fan goes back to Apple's control if the sensors cannot be read, writes keep failing
+  or another program changes the fan, and before the Mac sleeps. After sleep the app's
+  next renewal takes it again.
+- If the helper itself crashes, launchd starts a new one, and the first thing that does is
+  give the fan back.
+
+A Mac whose fans use other keys than an M5's counts as having none that can be controlled.
+
+### The charge limit
+
+The limit is macOS's own. The helper stores it where macOS keeps its limit, tells macOS
+that it changed, and reads it back through a private framework to see that it was taken.
+Any value from 20 to 100% can be asked for. macOS then enforces it by itself, asleep or
+awake, whether or not WattDrop is running. A private interface can change with any macOS
+update; if the parts it relies on are missing, the helper says that no limit is available.
+
+macOS treats that number as the charge to hold, not only as the point to stop charging. So
+with a limit below the present charge it runs the Mac off the battery until the charge gets
+there, even with the cable in. WattDrop cannot turn that off, so it asks before setting such
+a limit. The same happens when the limit comes back after a full charge.
+
+**The range** avoids small top-ups by moving the limit. A burst of work that needs more
+than the adapter gives takes a few percent out of the battery, and with a fixed limit macOS
+sooner or later charges them back. With a range, the helper lowers macOS's limit along with the charge,
+so there is nothing to top up. Once the charge falls below the lower end, it puts the upper
+one back and the battery charges to it. It never drains the battery towards the lower end.
+Following the charge takes the helper but not the app.
+
+**Pause when hot** works the same way: the limit is set to the present charge when the
+battery passes the chosen temperature, 35 °C to begin with. Charging goes on once it is 2 °C
+cooler, and after five minutes at the earliest. The pause ends when the Mac goes to sleep.
+
+**Recalibration.** Now and then macOS charges to 100% whatever the limit, to measure the
+battery. When the charge climbs past the limit, the helper looks in the system log for
+macOS's own message about it. That is how the Battery page can tell it from a limit that is
+not being kept.
+
+If System Settings or another program sets another limit, the helper leaves it alone until
+you set one in WattDrop again.
+
+### What it costs
+
+The power report runs `powermetrics` and reads every process, but only while something on
+screen shows it, and stops about ten seconds after the last request. With the fan on Auto
+and nobody asking, what is left is a look at the charge every half minute and whenever it
+changes. The helper's own use has not been measured.
 
 ## Development
 
@@ -143,26 +299,38 @@ on the 340 pt panel, and the colours are in
 [`Tone.swift`](Sources/WattDropKit/Tone.swift) with a test for text contrast.
 
 ```bash
-swift test                                  # 306 tests, no hardware needed
+swift test                                  # 543 tests, no hardware needed
 ./build.sh                                  # bundle without installing
 
 .build/release/WattDrop --probe            # current reading, balance check, runtime
 .build/release/WattDrop --smc              # raw sensor sampling, 10 ticks
 .build/release/WattDrop --apps             # per-app watts vs system total
-.build/release/WattDrop --diagnose         # status item placement, notch, hotkey
+.build/release/WattDrop --diagnose         # status item placement and notch
 .build/release/WattDrop --stability        # 60 samples, flags impossible readings
 .build/release/WattDrop --animtest dir/    # frame-by-frame animation measurement
 .build/release/WattDrop --sensorrate      # how often the SMC actually changes
 .build/release/WattDrop --render-menubar dir/   # the status item, each style
-.build/release/WattDrop --selftest out.png # opens the real popover, captures its pixels
+.build/release/WattDrop --selftest out.png # opens the real popover, captures its pixels, checks the hotkey
 .build/release/WattDrop --render out.png --width 340 --scale 3.7235 --live
 .build/release/WattDrop --render out.png --state charging-phone --appearance light --open apps,history,hardware,battery,awake
 .build/release/WattDrop --ports            # what every port reads, 10 ticks
+.build/release/WattDrop --render-window dir/ --width 760 --height 560   # every page of the window
+.build/release/WattDrop --render-fan out.png --state curve --appearance light
+.build/release/WattDrop --render-hardware out.png --state report --list
+.build/release/WattDrop --render-history out.png --window 24h
 ```
 
 `--render` draws the panel offscreen. States: `charging`, `battery`, `full`,
 `sample`, `charging-phone`, `charging-three`, `battery-two`, `assist-phone` and
-`trickle`. Render at the app's real point size and scale the image up: rendering
+`trickle`. It shows the sections in their usual order, not your choice of them.
+`--render-window` draws into an existing folder, light and dark, from made-up data
+except for the temperatures, which are this Mac's. `--render-hardware` takes the states
+`partial`, `whole`, `scaled`, `settling`, `report`, `report-hot` and `report-scaled`, or
+`--live`; with `--list` it draws the app list instead. `--render-fan` takes `auto`,
+`fixed`, `curve`, `missing`, `outdated`, `working`, `unknown`, `taken`, `unreadable` and
+`row`. None of these needs the helper.
+
+Render at the app's real point size and scale the image up: rendering
 at a large point size silently swaps SF Pro's optical variant.
 
 ### Motion
@@ -224,6 +392,10 @@ closed, icon only:
 | CPU energy | 10 mW | **under 5 mW** |
 | wakeups per second | 13 | **0.1–2** |
 
+These figures are from before the window and the helper, and have not been measured
+again. With both the panel and the window closed and no helper, the app still runs the
+same timers.
+
 Open, nearly all the cost is redrawing while something moves. Digits that roll from
 one figure to the next were more than half of it, so figures now switch at once,
 and ribbons glide only when a flow changes by more than 1% of the total. CPU of
@@ -263,9 +435,11 @@ Sources/WattDropKit/     no UI, fully tested
   DevicePresence.swift    when a device appears and goes
   DisplayFlows.swift      the flows, rounded once
   SankeyLayout.swift      the diagram's geometry
+  PanelLayout.swift       the panel's sections and their order, the window's pages
   Tone.swift              the colours
   RibbonShape.swift       the animatable ribbon, and shared motion timing
   AppEnergySampler.swift  per-process energy, folded into per-app watts
+  DrawRows.swift          the app list, with what is left over
   RuntimeEstimate.swift   runtime left, and the rolling load average
   SampleGuard.swift       rejects readings that cannot be true
   PowerSmoother.swift     calms jitter without unbalancing the flows
@@ -280,8 +454,38 @@ Sources/WattDropKit/     no UI, fully tested
   EnergyMeter.swift       watts from them, and which to believe
   HardwareBreakdown.swift the load divided between components
   HardwareSampler.swift   runs that while its section is open
+  PowerMetricsParser.swift reads what powermetrics writes
+  Temperatures.swift      one sensor's reading
+  TemperatureCatalog.swift names and groups of the sensors, by chip
+  TemperatureSampler.swift finds the sensors and reads them
+  TemperatureSummary.swift hottest and average of each group
+  FanCurve.swift          the fan's limits, a curve, and the safety floor
+  FanCurveEditing.swift   what an edit may do to a curve
+  ChargeDraft.swift       the charge controls while they are being moved
+  HelperProtocol.swift    everything the app can ask the helper
+  HelperLink.swift        XPC calls that always come to an end
+  HelperInstallation.swift the scripts that install and remove the helper
+  AdminGroup.swift        whether a user is an administrator
   AwakeHolders.swift      what prevents sleep
   Format.swift            how figures are written
+Sources/PowerUIShim/     the private framework behind the charge limit
+Sources/WattDropHelper/  main.swift, which launchd runs as root
+Sources/WattDropHelperKit/ what that is made of, never linked into the app
+  HelperService.swift     answers requests, on a queue for each kind of work
+  ClientCheck.swift       who may ask
+  FanController.swift     the lease, the curve and when to let go
+  FanSensors.swift        what it needs to see
+  SMCPort.swift           a connection to the SMC
+  SMCWriter.swift         the only code that writes to it
+  SleepWatcher.swift      before sleep and after
+  ChargeController.swift  the limit, the range, the heat pause, the full charge
+  ChargeLimit.swift       macOS's own limit
+  ChargeBattery.swift     charge, cable and battery temperature
+  ChargeEvents.swift      when to look at them
+  ChargeStore.swift       what outlives the helper
+  CalibrationWatch.swift  finds a recalibration in the system log
+  PowerReporter.swift     whole-CPU power and system processes, on request
+  ChildProcess.swift      runs powermetrics
 Sources/WattDrop/        the app
   Spec.swift              every layout constant
   BatteryPillView.swift   pill, status glyphs, draggable markers
@@ -294,8 +498,20 @@ Sources/WattDrop/        the app
   InfoViews.swift         battery health, sleep blockers, time on battery
   RunningApps.swift       pid to application name and icon
   PanelView.swift         the popover
-  Settings.swift          markers, notifications, launch at login, label style
+  MainWindow.swift        the window, its sidebar and its menus
+  Roots.swift             connects the panel and the window to live data
+  PageStyle.swift         what the window's pages share
+  OverviewPage.swift, BatteryPage.swift, PowerPage.swift, HistoryPageView.swift,
+  MenuBarPage.swift, GeneralPage.swift    a page each
+  FanView.swift           the fan's page, and its row in the panel
+  FanCurveEditor.swift    the curve, drawn by hand
+  TemperatureView.swift   the temperatures, on their page and in the panel
+  HelperModel.swift       what the app knows about the helper
+  HelperClient.swift      talks to it over XPC
+  HelperInstaller.swift   asks for the password
+  Settings.swift          the settings kept by the app, and notifications
   StatusIcon.swift        the drop, its bolt when plugged in, or a battery
   Hotkey.swift            global ⌥⌘P, and the off-screen popover anchor
   App.swift               status item, popover, render/probe modes
+  PortsProbe.swift, *Preview.swift        --ports and the other renders
 ```

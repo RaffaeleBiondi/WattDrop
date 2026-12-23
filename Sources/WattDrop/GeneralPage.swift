@@ -54,7 +54,11 @@ struct GeneralPage: View {
         return VStack(alignment: .leading, spacing: 4) {
             Text("WattDrop \(Self.version)").foregroundStyle(palette.label)
             Text("Based on [PowerFlow](https://github.com/dylansantwani/powerflow) by Dylan, MIT license.")
-            Text("Sensor names from [Stats](https://github.com/exelban/stats) by exelban, MIT license.")
+            Text("Sensor names from [Stats](https://github.com/exelban/stats) by exelban, "
+                + "[aurora-silicon](https://github.com/aurora-silicon/linux) and "
+                + "[mac-temp-sensor-analysis](https://github.com/MiikaLaurila/mac-temp-sensor-analysis) "
+                + "by MiikaLaurila, MIT license.")
+                .fixedSize(horizontal: false, vertical: true)
         }
         .font(.system(size: PageStyle.body))
         .foregroundStyle(palette.muted)
