@@ -19,8 +19,9 @@ public protocol PowerReporting: AnyObject {
 
 /// The helper's side of the connection.
 ///
-/// Everything it owns is touched on one serial queue only. When nobody is
-/// asking for anything and the fan is Apple's, nothing here runs at all.
+/// The fan and the measuring are touched on one serial queue only. The charge has
+/// its own, because macOS can take seconds to answer about its limit and the fan
+/// must not be left alone for that long. When nobody is asking for anything and the fan is Apple's, nothing here runs at all.
 public final class HelperService: NSObject, NSXPCListenerDelegate {
     /// How long the measuring goes on after the last report anybody read.
     static let powerIdle: TimeInterval = 15
@@ -32,6 +33,7 @@ public final class HelperService: NSObject, NSXPCListenerDelegate {
     private static let sleepPatience: TimeInterval = 3
 
     private let queue: DispatchQueue
+    private let chargeQueue = DispatchQueue(label: HelperContract.label + ".charge", qos: .userInitiated)
     private let fan: FanController
     private let charge: ChargeControlling
     private let power: PowerReporting
@@ -45,8 +47,8 @@ public final class HelperService: NSObject, NSXPCListenerDelegate {
     private var powerStop: DispatchWorkItem?
     private var sleep: SleepWatcher?
 
-    /// `queue` has to be serial. Anything `charge` or `power` does by itself, on
-    /// a timer for instance, belongs on it as well.
+    /// `queue` has to be serial. `charge` has to be safe to call from any thread,
+    /// and so has `power` if it does anything by itself.
     public convenience init(queue: DispatchQueue, fan: FanController, charge: ChargeControlling, power: PowerReporting) {
         self.init(queue: queue, fan: fan, charge: charge, power: power,
                   admits: ClientCheck.admits, hung: { _exit(EX_TEMPFAIL) })
@@ -108,23 +110,20 @@ public final class HelperService: NSObject, NSXPCListenerDelegate {
     // MARK: - sleep
 
     func willSleep() {
-        let done = DispatchSemaphore(value: 0)
-        queue.async { [self] in
+        let done = DispatchGroup()
+        queue.async(group: done) { [self] in
             fan.willSleep()
             keepTicking()
-            charge.willSleep()
             stopPower()
-            done.signal()
         }
+        chargeQueue.async(group: done) { [self] in charge.willSleep() }
         // The Mac waits for the answer, and goes to sleep without one in the end.
         _ = done.wait(timeout: .now() + Self.sleepPatience)
     }
 
     func didWake() {
-        queue.async { [self] in
-            fan.didWake()
-            charge.didWake()
-        }
+        queue.async { [self] in fan.didWake() }
+        chargeQueue.async { [self] in charge.didWake() }
     }
 
     // MARK: - the timer
@@ -167,11 +166,12 @@ public final class HelperService: NSObject, NSXPCListenerDelegate {
         return true
     }
 
-    /// Runs `work` on the queue and turns whatever comes of it into a reply.
+    /// Runs `work` on its queue and turns whatever comes of it into a reply.
     fileprivate func answer<Answer: Encodable>(
-        _ user: uid_t, _ reply: @escaping (Data?, String?) -> Void, _ work: @escaping (HelperService) throws -> Answer
+        _ user: uid_t, isCharge: Bool = false, _ reply: @escaping (Data?, String?) -> Void,
+        _ work: @escaping (HelperService) throws -> Answer
     ) {
-        queue.async { [self] in
+        (isCharge ? chargeQueue : queue).async { [self] in
             do {
                 // Asked again each time: with fast user switching, somebody else
                 // may be at the screen since the connection was made.
@@ -209,8 +209,10 @@ public final class HelperService: NSObject, NSXPCListenerDelegate {
             keepTicking()
             stopPower()
             // Not short-circuited: one failing is no reason to skip the other.
-            let limitRestored = charge.restoreOriginal()
-            reply(fanReturned && limitRestored)
+            chargeQueue.async { [self] in
+                let limitRestored = charge.restoreOriginal()
+                reply(fanReturned && limitRestored)
+            }
         }
     }
 }
@@ -248,15 +250,15 @@ private final class Session: NSObject, WattDropHelperXPC {
     }
 
     func setCharge(_ settings: Data, reply: @escaping (Data?, String?) -> Void) {
-        service.answer(user, reply) { try $0.setCharge(Self.decode(settings)) }
+        service.answer(user, isCharge: true, reply) { try $0.setCharge(Self.decode(settings)) }
     }
 
     func chargeToFullOnce(_ on: Bool, reply: @escaping (Data?, String?) -> Void) {
-        service.answer(user, reply) { try $0.chargeToFullOnce(on) }
+        service.answer(user, isCharge: true, reply) { try $0.chargeToFullOnce(on) }
     }
 
     func chargeStatus(reply: @escaping (Data?, String?) -> Void) {
-        service.answer(user, reply) { $0.chargeStatus() }
+        service.answer(user, isCharge: true, reply) { $0.chargeStatus() }
     }
 
     func powerReport(reply: @escaping (Data?, String?) -> Void) {

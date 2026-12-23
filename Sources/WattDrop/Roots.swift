@@ -6,7 +6,16 @@ import SwiftUI
 /// what they will do before they are applied.
 @MainActor
 final class ChargeProposal: ObservableObject {
-    @Published var settings: ChargeSettings?
+    @Published private(set) var settings: ChargeSettings?
+    /// The same limit can be proposed twice, and has to be asked about twice.
+    private(set) var count = 0
+
+    func make(_ new: ChargeSettings) {
+        count += 1
+        settings = new
+    }
+
+    func drop() { if settings != nil { settings = nil } }
 }
 
 /// Wraps the panel so it re-renders whenever the monitor publishes.
@@ -139,14 +148,17 @@ struct WindowRoot: View {
             data: WindowData(monitor, hottest: monitor.panelHottest, fanRPM: monitor.panelFanRPM),
             onHistoryWindow: { monitor.historyWindow = $0 }
         ) {
-            BatteryPage(helper: helper, snapshot: monitor.panelSnapshot, proposed: proposal.settings)
-                .id(proposal.settings.map { "\($0)" })
-                .onDisappear { proposal.settings = nil }
+            PageScaffold(title: "Battery") { _ in
+                BatteryPage(helper: helper, snapshot: monitor.panelSnapshot, proposed: proposal.settings)
+                    .id(proposal.count)
+            }
         } fan: {
-            FanPage(helper: helper, rpm: monitor.panelFanRPM, hottest: monitor.panelHottest,
-                    limits: monitor.fanLimits, saved: $settings.fan)
+            PageScaffold(title: "Fan") { _ in
+                FanPage(helper: helper, rpm: monitor.panelFanRPM, hottest: monitor.panelHottest,
+                        limits: monitor.fanLimits, saved: $settings.fan)
+            }
         } temperatures: {
-            TemperaturePage(readings: monitor.panelTemperatures)
+            PageScaffold(title: "Temperatures") { _ in TemperaturePage(readings: monitor.panelTemperatures) }
         }
     }
 }

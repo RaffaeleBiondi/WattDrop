@@ -58,11 +58,15 @@ enum WindowPreview {
                 split { HistoryPageView(data: data, window: .constant(.day), hidden: .constant([])) }
             default:
                 MainWindow(navigation: navigation, settings: .shared, helper: helper, data: data) {
-                    placeholder("Battery")
+                    PageScaffold(title: "Battery") { _ in BatteryPage(helper: helper, snapshot: data.snapshot) }
                 } fan: {
-                    placeholder("Fan")
+                    PageScaffold(title: "Fan") { _ in
+                        FanPage(helper: helper, rpm: 2317, hottest: 72,
+                                limits: FanLimits(minimum: 2317, maximum: 6550),
+                                saved: .constant(FanPreferences(mode: .curve)), hasOtherProgram: false)
+                    }
                 } temperatures: {
-                    placeholder("Temperatures")
+                    PageScaffold(title: "Temperatures") { _ in TemperaturePage(readings: Self.readings) }
                 }
             }
         }
@@ -74,9 +78,13 @@ enum WindowPreview {
             } detail: { page() }
         }
 
-        private func placeholder(_ title: String) -> some View {
-            PageScaffold(title: title) { _ in MeasuringText() }
-        }
+        /// Whatever this Mac says, as nothing else has its sensors.
+        private static let readings: [TemperatureReading] = {
+            let sampler = TemperatureSampler()
+            sampler.start()
+            defer { sampler.stop() }
+            return sampler.sample()
+        }()
     }
 
     private static func menuBar(

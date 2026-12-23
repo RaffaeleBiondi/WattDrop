@@ -16,8 +16,10 @@ swift build -c release
 
 echo "==> assembling ${OUT}"
 rm -rf "$OUT"
-mkdir -p "$OUT/Contents/MacOS" "$OUT/Contents/Resources"
+mkdir -p "$OUT/Contents/MacOS" "$OUT/Contents/Resources" "$OUT/Contents/Library"
 cp ".build/release/${APP_NAME}" "$OUT/Contents/MacOS/${APP_NAME}"
+# Does nothing here. The app copies it to /Library, and only if asked to.
+cp .build/release/WattDropHelper "$OUT/Contents/Library/"
 
 cp Assets/AppIcon.icns Assets/MenuBarIcon*.png LICENSE "$OUT/Contents/Resources/"
 
@@ -35,13 +37,14 @@ cat > "$OUT/Contents/Info.plist" <<PLIST
     <key>CFBundleVersion</key><string>${VERSION}</string>
     <key>CFBundleIconFile</key><string>AppIcon</string>
     <key>LSMinimumSystemVersion</key><string>14.0</string>
-    <!-- Menu-bar only: no Dock tile, no app switcher entry. -->
+    <!-- Menu-bar only: a Dock tile appears just while the window is open. -->
     <key>LSUIElement</key><true/>
     <key>NSHumanReadableCopyright</key><string>© 2026 Raffaele Biondi. Based on PowerFlow, © 2026 Dylan. MIT License.</string>
 </dict>
 </plist>
 PLIST
 
+codesign --force --sign - "$OUT/Contents/Library/WattDropHelper" 2>/dev/null || true
 codesign --force --sign - "$OUT" 2>/dev/null || echo "    (ad-hoc signing skipped)"
 echo "==> built $OUT"
 

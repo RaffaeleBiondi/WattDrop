@@ -34,6 +34,20 @@ final class MonitoringPlanTests: XCTestCase {
         XCTAssertNil(plan(asleep: true, open: .awake).awake)
     }
 
+    func testTheSensorsAreReadOnlyForWhatShowsThem() {
+        XCTAssertEqual(plan(open: .temperatures).sensors, SamplingCadence.sensorInterval)
+        XCTAssertEqual(plan(open: .fan).sensors, SamplingCadence.sensorInterval)
+        XCTAssertNil(plan(open: [.apps, .history, .hardware, .battery, .awake]).sensors)
+        XCTAssertNil(plan(panel: false, open: [.temperatures, .fan]).sensors)
+        XCTAssertNil(plan(asleep: true, open: [.temperatures, .fan]).sensors)
+    }
+
+    func testTheHelperIsAskedOnlyWhileSomeoneLooks() {
+        XCTAssertEqual(plan().helper, SamplingCadence.helperInterval)
+        XCTAssertNil(plan(panel: false, open: .fan).helper)
+        XCTAssertNil(plan(asleep: true, open: .fan).helper)
+    }
+
     /// Everything the battery section shows comes with the flows.
     func testTheBatterySectionStartsNothing() {
         XCTAssertEqual(plan(open: .battery), plan())

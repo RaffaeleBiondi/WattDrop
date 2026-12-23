@@ -179,6 +179,7 @@ final class HelperModel: ObservableObject {
             // It may have been removed behind the app's back.
             guard state == .ready, await connection.version() == nil else { return }
             state = .missing
+            release()
             fan = nil
             charge = nil
             power = nil

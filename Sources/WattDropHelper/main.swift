@@ -9,26 +9,8 @@ guard getuid() == 0 else {
     exit(EX_NOPERM)
 }
 
-/// Stand-ins until the real ones are wired in.
-struct NotAvailable: LocalizedError {
-    var errorDescription: String? { "Not available in this version of the helper." }
-}
-
-final class NoCharge: ChargeControlling {
-    func apply(_ s: ChargeSettings) throws -> ChargeStatus { throw NotAvailable() }
-    func chargeToFullOnce(_ on: Bool) throws -> ChargeStatus { throw NotAvailable() }
-    func status() -> ChargeStatus {
-        ChargeStatus(settings: nil, activity: .unlimited, problem: NotAvailable().errorDescription)
-    }
-    func willSleep() {}
-    func didWake() {}
-    func restoreOriginal() -> Bool { true }
-}
-
-final class NoPower: PowerReporting {
-    func report() throws -> PowerReport { throw NotAvailable() }
-    func stop() {}
-}
+extension ChargeController: ChargeControlling {}
+extension PowerReporter: PowerReporting {}
 
 /// Reads nothing. For a Mac whose SMC does not answer: it has no fans to
 /// control, but the rest of the helper is still of use.
@@ -56,7 +38,8 @@ func makeFanController() -> FanController {
 }
 
 let queue = DispatchQueue(label: HelperContract.label, qos: .userInitiated)
-let service = HelperService(queue: queue, fan: makeFanController(), charge: NoCharge(), power: NoPower())
+let charge = ChargeController()
+let service = HelperService(queue: queue, fan: makeFanController(), charge: charge, power: PowerReporter())
 
 // Before anything can take the fan, so that there is no moment in which a
 // signal would leave it held.
@@ -72,6 +55,7 @@ let signals = [SIGTERM, SIGINT, SIGHUP].map { number -> DispatchSourceSignal in
 }
 
 service.watchSleep()
+let chargeEvents = ChargeEvents { charge.tick() }
 let listener = NSXPCListener(machServiceName: HelperContract.label)
 service.run(on: listener)
 dispatchMain()

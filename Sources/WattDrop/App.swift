@@ -19,6 +19,7 @@ enum WattDropMain {
         }
         if args.contains("--ports") { PortsProbe.run(); return }
         if MainActor.assumeIsolated({ WindowPreview.runIfRequested(args) }) { return }
+        if MainActor.assumeIsolated({ FanPreview.runIfRequested(args) }) { return }
         if MainActor.assumeIsolated({ HistoryPreview.run(args) }) { return }
         if args.contains("--smc") {
             guard let smc = SMCReader() else { print("no AppleSMC"); return }
@@ -165,7 +166,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             monitor: monitor, helper: helper,
             openWindow: { [weak self] in self?.openWindow() },
             propose: { [weak self] settings in
-                self?.proposal.settings = settings
+                self?.proposal.make(settings)
                 self?.openWindow(on: .battery)
             }))
         panel.sizingOptions = .preferredContentSize
@@ -187,7 +188,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             if !self.helper.limitsCharge { self.markers.check(snapshot, settings: .shared) }
             self.watch.check(snapshot, helper: self.helper)
         }
-        Task { await startHelper() }
+        // The helper forgets the fan's setting whenever the app goes, so it is
+        // asked again each time one appears.
+        helper.$fan.map { $0?.limits }.removeDuplicates().receive(on: RunLoop.main).sink { [weak self] limits in
+            if let limits { self?.restoreFan(limits) }
+        }.store(in: &subscriptions)
+        Task { await helper.check() }
         markers.check(monitor.snapshot, settings: .shared)
 
         // A full menu bar can leave the status item unreachable, so there is
@@ -283,11 +289,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 
     private func windowShows(_ page: WindowPage?) {
         let settings = Settings.shared
+        if page.map({ $0 != .battery }) ?? !window.isOpen { proposal.drop() }
         monitor.windowSections = page.map {
             $0.measures(chosen: settings.panelSections, open: settings.openSections)
         }
         // It may have been installed or removed since the last look.
-        if page != nil, !helper.isReady { Task { await startHelper() } }
+        if page != nil, !helper.isReady { Task { await helper.check() } }
     }
 
     /// The window changes the settings; what depends on them follows here.
@@ -310,12 +317,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         updateStatusLabel()
     }
 
-    /// Looks for the helper and, if it is there, asks for the fan as it was.
-    private func startHelper() async {
-        await helper.check()
-        guard helper.isReady, !helper.holdsFan, let limits = helper.fan?.limits else { return }
-        let command = Settings.shared.fan.command(for: limits, now: helper.fan?.rpm)
-        if command != .automatic { await helper.setFan(command) }
+    private func restoreFan(_ limits: FanLimits) {
+        guard helper.isReady, !helper.holdsFan,
+              let command = Settings.shared.fan.command(for: limits), command != .automatic else { return }
+        Task { await helper.setFan(command) }
     }
 
     /// True when the bitmap contains more than one distinct colour, i.e. the
