@@ -34,8 +34,9 @@ enum HelperInstaller {
         // Anyone can type an administrator's password here, but the helper would
         // then turn this user away.
         guard AdminGroup.contains(getuid()) else { throw Failure.notAnAdministrator }
+        let isUpdate = FileManager.default.fileExists(atPath: HelperInstallation.system.plistPath)
         try await run(HelperInstallation.system.installScript(from: source, sha256: expected),
-                      prompt: HelperInstallation.installPrompt)
+                      prompt: isUpdate ? HelperInstallation.updatePrompt : HelperInstallation.installPrompt)
     }
 
     static func uninstall() async throws {

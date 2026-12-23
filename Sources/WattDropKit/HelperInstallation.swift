@@ -151,6 +151,10 @@ public struct HelperInstallation {
         It controls the fan and the charge limit, and measures power that only administrators can see. \
         You can remove it from WattDrop at any time.
         """
+    public static let updatePrompt = """
+        WattDrop wants to replace its helper with the one that belongs to this version. The helper is the small \
+        program that controls the fan and the charge limit. Your settings stay as they are.
+        """
     public static let uninstallPrompt = "WattDrop wants to remove its helper, the program it installed to control the fan and the charge limit."
 
     /// What went wrong, from what `osascript` printed. Nil if the person simply

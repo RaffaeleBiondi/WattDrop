@@ -79,6 +79,18 @@ final class HelperModel: ObservableObject {
         await found(version)
     }
 
+    /// An app that was updated brings its helper along, so that both are renewed
+    /// in one go. All it takes is the password, and that is asked for by itself
+    /// only once for each version: whoever says no finds the button in the pages.
+    func checkAfterLaunch(_ defaults: UserDefaults = .standard) async {
+        await check()
+        guard state == .outdated, defaults.integer(forKey: Self.offeredKey) != HelperContract.version else { return }
+        defaults.set(HelperContract.version, forKey: Self.offeredKey)
+        await install()
+    }
+
+    private static let offeredKey = "offeredHelperVersion"
+
     private func found(_ version: Int?) async {
         switch version {
         case nil: state = connection.isInstalled ? .silent : .missing

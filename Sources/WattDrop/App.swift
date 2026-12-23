@@ -197,7 +197,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         helper.$charge.map { $0?.settings != nil }.removeDuplicates().sink { isLimited in
             if isLimited { Settings.shared.requestNotificationsOnce() }
         }.store(in: &subscriptions)
-        Task { await helper.check() }
+        Task { await helper.checkAfterLaunch() }
         markers.check(monitor.snapshot, settings: .shared)
 
         // A full menu bar can leave the status item unreachable, so there is

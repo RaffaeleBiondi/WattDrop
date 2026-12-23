@@ -202,8 +202,10 @@ program that person runs. [How it works](docs/how-it-works.md#the-helper) says w
 cd WattDrop && git pull && ./build.sh install
 ```
 
-If the helper has changed too, the General page offers **Update…** and asks for the
-password again. Until then the fan is macOS's, and the charge limit stays as it was.
+This updates both. The app closes and opens again, and if the helper has changed too, it
+asks for **your Mac's password** right away and replaces that as well. If you cancel, it
+does not ask again by itself: click **Update…** in the General page when you are ready.
+Until then the fan is macOS's, and the charge limit stays as it was.
 
 If the page says **Installed, but not answering**, WattDrop keeps trying. When that does not
 help, click **Install Again…**
@@ -270,7 +272,7 @@ says whether the hotkey registered.
 can and cannot tell you, what the app costs to run, and how the code is laid out.
 
 ```bash
-swift test                          # 583 tests, no hardware needed
+swift test                          # 586 tests, no hardware needed
 .build/release/WattDrop --probe     # the current reading, as text
 .build/release/WattDrop --ports     # what every port reads
 ```

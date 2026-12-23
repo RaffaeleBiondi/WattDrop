@@ -13,6 +13,7 @@ final class HelperModelTests: XCTestCase {
         var status = ChargeStatus(settings: nil, activity: .unlimited)
         var applied: [ChargeSettings] = []
         var typing: CheckedContinuation<Void, Never>?
+        var installs: (() throws -> Void)?
 
         func version() async -> Int? { answers }
         func setFan(_ command: FanCommand) async throws -> FanStatus {
@@ -30,7 +31,10 @@ final class HelperModelTests: XCTestCase {
         func chargeToFullOnce(_ on: Bool) async throws -> ChargeStatus { status }
         func chargeStatus() async throws -> ChargeStatus { status }
         func powerReport() async throws -> PowerReport { PowerReport() }
-        func install() async throws { await withCheckedContinuation { typing = $0 } }
+        func install() async throws {
+            if let installs { return try installs() }
+            await withCheckedContinuation { typing = $0 }
+        }
         func uninstall() async throws { throw HelperInstaller.Failure.removalCancelled }
     }
 
@@ -51,6 +55,44 @@ final class HelperModelTests: XCTestCase {
         fake.answers = HelperContract.version
         fake.typing?.resume()
         await installing.value
+        XCTAssertEqual(model.state, .ready)
+    }
+
+    /// Its own defaults, so that the ones of the installed app stay out of it.
+    private func emptyDefaults() -> UserDefaults {
+        let name = "WattDropAppTests"
+        UserDefaults().removePersistentDomain(forName: name)
+        return UserDefaults(suiteName: name)!
+    }
+
+    func testAnUpdatedAppBringsItsHelperAlong() async {
+        fake.answers = HelperContract.version - 1
+        fake.installs = { [fake] in fake.answers = HelperContract.version }
+        await model.checkAfterLaunch(emptyDefaults())
+        XCTAssertEqual(model.state, .ready)
+        XCTAssertNil(model.problem)
+    }
+
+    func testWhoeverCancelsIsNotAskedAtEveryLaunch() async {
+        let defaults = emptyDefaults()
+        var asked = 0
+        fake.answers = HelperContract.version - 1
+        fake.installs = { asked += 1; throw HelperInstaller.Failure.cancelled }
+        await model.checkAfterLaunch(defaults)
+        XCTAssertEqual(model.state, .outdated)
+        await HelperModel(connection: fake).checkAfterLaunch(defaults)
+        XCTAssertEqual(asked, 1)
+        await model.install()
+        XCTAssertEqual(asked, 2, "the button still works")
+    }
+
+    /// Neither without a helper, which is a choice, nor with the right one.
+    func testNothingIsAskedWithoutAnOldHelper() async {
+        fake.installs = { XCTFail("asked for the password") }
+        await model.checkAfterLaunch(emptyDefaults())
+        XCTAssertEqual(model.state, .missing)
+        fake.answers = HelperContract.version
+        await model.checkAfterLaunch(emptyDefaults())
         XCTAssertEqual(model.state, .ready)
     }
 

@@ -215,8 +215,9 @@ could be swapped while the password window is open. The app therefore knows the 
 helper was built with, and the script checks root's own copy against it before anything
 runs. This does not help if the whole app was replaced before you opened it.
 
-A helper from another version is not used until it is
-replaced, which takes the password again.
+A helper from another version is not used until it is replaced, which takes the password
+again. An updated app asks for it when it first starts, once for each version of the helper.
+Most updates of the app do not change the helper, and then there is nothing to ask.
 
 Removing it gives the fan back, restores the charge limit from before the helper, and
 deletes the two files and what the helper remembered. If another program has set a limit since, that one stays.
@@ -328,7 +329,7 @@ on the 340 pt panel, and the colours are in
 [`Tone.swift`](Sources/WattDropKit/Tone.swift) with a test for text contrast.
 
 ```bash
-swift test                                  # 583 tests, no hardware needed
+swift test                                  # 586 tests, no hardware needed
 ./build.sh                                  # bundle without installing
 
 .build/release/WattDrop --probe            # current reading, balance check, runtime
