@@ -676,6 +676,9 @@ enum Renderer {
         if let r = s.remainingWh, let f = s.fullWh {
             print(String(format: "pack         %.1f Wh of %.1f Wh", r, f))
         }
+        for line in SmartBatteryReader.capacityKeys(in: SmartBatteryReader.rawProperties() ?? [:]) {
+            print("             \(line)")
+        }
         let secs = RuntimeEstimate.seconds(remainingWh: s.remainingWh, load: s.systemLoad)
         print("if unplugged \(RuntimeEstimate.format(secs) ?? "unknown") at this instant's load")
     }

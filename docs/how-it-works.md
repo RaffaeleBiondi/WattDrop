@@ -59,6 +59,8 @@ Capacity in mAh needs a voltage to become watt-hours, and it must be the
 **nominal** voltage, not the instantaneous one: a full pack reads about 13.2 V
 but averages roughly 3.8 V per cell across a discharge, so using the full-charge
 figure overstates runtime by about 15%. Cell count comes from the pack itself.
+A Mac that does not publish the raw remaining capacity is read by another key, or by
+its percentage, a few percent high; `--probe` lists which keys it has.
 On this machine that yields 71.2 Wh design capacity, against Apple's published
 70 Wh — the right answer.
 

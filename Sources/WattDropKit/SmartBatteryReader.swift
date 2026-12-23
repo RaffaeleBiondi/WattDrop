@@ -139,9 +139,13 @@ public struct SmartBatteryReader {
         // roughly 15%.
         let cells = ((props["BatteryData"] as? [String: Any])?["CellVoltage"] as? [Any])?.count ?? 3
         let nominalVolts = Double(max(1, cells)) * 3.8
-        let remainingMah = capacity("AppleRawCurrentCapacity", in: props, batteryData)
         let fullMah = capacity("NominalChargeCapacity", in: props, batteryData)
             ?? capacity("AppleRawMaxCapacity", in: props, batteryData)
+        // Not every Mac publishes every key. The last resort is a few percent
+        // high, as macOS's percentage leaves out what the pack keeps in reserve.
+        let remainingMah = capacity("AppleRawCurrentCapacity", in: props, batteryData)
+            ?? capacity("RemainingCapacity", in: props, batteryData)
+            ?? fullMah.map { $0 * percent / 100 }
         let remainingWh = remainingMah.map { $0 / 1000 * nominalVolts }
         let fullWh = fullMah.map { $0 / 1000 * nominalVolts }
 
@@ -173,6 +177,17 @@ public struct SmartBatteryReader {
         _ key: String, in props: [String: Any], _ batteryData: [String: Any]
     ) -> Double? {
         double(props[key]) ?? double(batteryData[key])
+    }
+
+    /// Where this Mac publishes each capacity, for `--probe`: a Mac that keeps
+    /// them elsewhere shows no time left, and this says why.
+    public static func capacityKeys(in props: [String: Any]) -> [String] {
+        let batteryData = props["BatteryData"] as? [String: Any] ?? [:]
+        return ["AppleRawCurrentCapacity", "RemainingCapacity", "NominalChargeCapacity",
+                "AppleRawMaxCapacity", "DesignCapacity"].map { key in
+            let place = double(props[key]) != nil ? "top" : double(batteryData[key]) != nil ? "BatteryData" : "missing"
+            return "\(key): \(place)"
+        }
     }
 
     // MARK: - number coercion

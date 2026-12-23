@@ -161,6 +161,24 @@ final class SmartBatteryReaderTests: XCTestCase {
 
     /// Where both places carry a key, the top level is the one older systems
     /// have always been read from, so it must keep winning.
+    /// Without a remaining energy the panel cannot say how long is left.
+    func testRemainingEnergyIsFoundWithoutTheRawKey() throws {
+        func remaining(_ keys: [String: Any]) -> Double? {
+            SmartBatteryReader.snapshot(from: [
+                "CurrentCapacity": 50, "MaxCapacity": 100,
+                "BatteryData": keys.merging(["CellVoltage": [3900, 3900, 3900]]) { a, _ in a },
+            ]).remainingWh
+        }
+        let full = 6000.0, volts = 11.4
+        XCTAssertEqual(try XCTUnwrap(remaining(["RemainingCapacity": 2900, "NominalChargeCapacity": full])),
+                       2.9 * volts, accuracy: 0.001)
+        XCTAssertEqual(try XCTUnwrap(remaining(["NominalChargeCapacity": full])), 3.0 * volts, accuracy: 0.001)
+        XCTAssertEqual(try XCTUnwrap(remaining(["AppleRawMaxCapacity": full])), 3.0 * volts, accuracy: 0.001)
+        XCTAssertEqual(try XCTUnwrap(remaining(["AppleRawCurrentCapacity": 2800, "RemainingCapacity": 2900])),
+                       2.8 * volts, accuracy: 0.001, "the raw key still comes first")
+        XCTAssertNil(remaining([:]))
+    }
+
     func testTopLevelCapacitiesWinOverBatteryData() throws {
         var p = macOS27Props()
         p["DesignCapacity"] = 6000
