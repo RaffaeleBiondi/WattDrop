@@ -192,10 +192,11 @@ apps keep theirs, and tells macOS to start it. It runs that one time.
 orders only from an administrator at the screen, but it cannot tell WattDrop from another
 program that person runs. [How it works](docs/how-it-works.md#the-helper) says what that means.
 
-> **What has been tried**, on one MacBook Pro M5 with macOS 27.3: installing the helper,
-> holding the fan at full speed, and the fan going back to macOS on Auto, when WattDrop
-> quits and when it is killed. **Not yet, outside of automated tests:** curves and the
-> charge limit through the finished helper.
+> **What has been tried**, on one MacBook Pro M5 with macOS 27.3: installing, updating and
+> removing the helper; the fan at full speed and on a curve, and going back to macOS on
+> Auto, when WattDrop quits and when it is killed; a lower charge limit, going back to
+> macOS's own, and charging to 100% once. **Not yet, outside of automated tests:** sleep
+> with the fan held, a restart of the Mac, and the pause when the battery is hot.
 >
 > On a MacBook Pro M1 Pro (two fans) with macOS 27.0: installing the helper, holding both
 > fans at a fixed speed, and both going back to macOS on Auto, when WattDrop quits and when

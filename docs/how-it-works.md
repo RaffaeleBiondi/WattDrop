@@ -200,9 +200,12 @@ page.
 **What it was tried on.** One MacBook Pro M5 (Mac17,2) with macOS 27.3. There the
 mechanisms for the fan and the charge limit were tried by hand. With the finished helper,
 the fan was held at full speed and went back to Apple's control on Auto, when the app quit
-(within a second) and when it was killed (after the 10 seconds of the lease). Curves, sleep
-and the charge limit through the finished helper have only been tried in tests with
-stand-ins.
+(within a second) and when it was killed (after the 10 seconds of the lease). On a curve it
+followed the temperature up and down. A limit of 75% made the Mac run off its battery with
+the cable in, macOS's own 80% came back afterwards, and charging to 100% once ended at the
+unplugging. The limit stayed through the helper's removal. Sleep with the fan held, a
+restart of the Mac, the range over days, the pause for heat and the notice of a
+recalibration have only been tried in tests with stand-ins.
 
 On a MacBook Pro M1 Pro (MacBookPro18,1) with macOS 27.0, the finished helper held both
 fans at a fixed speed, and they went back to Apple's control on Auto, when the app quit and
