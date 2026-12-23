@@ -35,12 +35,17 @@ public struct PowerSensor: Equatable, Sendable {
 
     /// Keys that look right and are not proved. Never read, never shown.
     public static let candidates = [
-        PowerSensor(component: .display, key: "PBLR", model: "Mac17,2"),
         PowerSensor(component: .memory, key: "PZD1", model: "Mac17,2"),
     ]
 
-    /// Keys whose meaning has been established. Empty on purpose.
-    public static let verified: [PowerSensor] = []
+    /// Keys whose meaning has been established.
+    ///
+    /// `PBLR` on an M5 MacBook Pro: three swings of the built-in display between
+    /// 10% and 100% brightness took it from 0.27 W to 5.3 W and back, and moved
+    /// none of the other 52 power keys.
+    public static let verified = [
+        PowerSensor(component: .display, key: "PBLR", model: "Mac17,2"),
+    ]
 
     public static func usable(on model: String, from table: [PowerSensor] = verified) -> [PowerSensor] {
         table.filter { $0.model == model }

@@ -1,0 +1,193 @@
+import Foundation
+
+/// What the app and the helper that runs as root have to agree on.
+public enum HelperContract {
+    public static let label = "io.github.raffaelebiondi.wattdrop.helper"
+    /// Raised whenever the helper's code changes. An installed helper with
+    /// another version is replaced, which takes the password again.
+    public static let version = 1
+    /// How long a fan command holds without being renewed. The app renews it
+    /// every `renewal` seconds, so one that quits, hangs or crashes gives the
+    /// fan back to Apple.
+    public static let lease: TimeInterval = 10
+    public static let renewal: TimeInterval = 3
+    /// Requests larger than this are refused unread.
+    public static let maximumMessage = 16 * 1024
+}
+
+/// All the helper can be asked. Payloads are JSON of the types below; replies
+/// carry either data or the reason there is none. There is no way to name an
+/// SMC key, a path or a command.
+@objc public protocol WattDropHelperXPC {
+    func version(reply: @escaping (Int) -> Void)
+    /// `FanCommand` in, `FanStatus` out. Doubles as the renewal.
+    func setFan(_ command: Data, reply: @escaping (Data?, String?) -> Void)
+    /// `FanStatus` out.
+    func fanStatus(reply: @escaping (Data?, String?) -> Void)
+    /// `ChargeSettings` in, `ChargeStatus` out. Outlives the app.
+    func setCharge(_ settings: Data, reply: @escaping (Data?, String?) -> Void)
+    /// Charge to 100% once, or call that off. `ChargeStatus` out.
+    func chargeToFullOnce(_ on: Bool, reply: @escaping (Data?, String?) -> Void)
+    /// `ChargeStatus` out.
+    func chargeStatus(reply: @escaping (Data?, String?) -> Void)
+    /// `PowerReport` out. Nothing is measured unless this is called.
+    func powerReport(reply: @escaping (Data?, String?) -> Void)
+    /// Fan to Apple and the charge limit back to what it was before the helper.
+    func prepareForRemoval(reply: @escaping (Bool) -> Void)
+}
+
+// MARK: - fan
+
+public enum FanCommand: Codable, Equatable, Sendable {
+    case automatic
+    case fixed(rpm: Double)
+    case curve(FanCurve)
+}
+
+public struct FanStatus: Codable, Equatable, Sendable {
+    /// Why the fan is not doing exactly what was asked.
+    public enum Note: String, Codable, Sendable {
+        /// The safety floor asks for more than the command does.
+        case protecting
+        /// Below the first point of the curve, so Apple decides.
+        case belowCurve
+        case sensorsUnreadable
+        /// Another program changed the mode. The helper lets go.
+        case takenByAnotherProgram
+        case writeFailed
+    }
+
+    /// What is in force. `.automatic` once a lease has run out.
+    public var command: FanCommand
+    public var limits: FanLimits?
+    public var rpm: Double
+    public var target: Double?
+    /// The hottest CPU or GPU sensor, which the curve follows.
+    public var hottest: Double?
+    public var note: Note?
+
+    public init(command: FanCommand, limits: FanLimits?, rpm: Double, target: Double? = nil,
+                hottest: Double? = nil, note: Note? = nil) {
+        self.command = command
+        self.limits = limits
+        self.rpm = rpm
+        self.target = target
+        self.hottest = hottest
+        self.note = note
+    }
+}
+
+// MARK: - charge
+
+public struct ChargeSettings: Codable, Equatable, Sendable {
+    public static let limits: ClosedRange<Int> = 20...100
+    public static let heatLimits: ClosedRange<Double> = 30...45
+    /// Smallest distance between `resumeBelow` and `limit`.
+    public static let smallestRange = 2
+
+    /// Percent. 100 is no limit. Set below the present charge, macOS runs the
+    /// Mac off the battery until it gets there, even with the cable in.
+    public let limit: Int
+    /// With a range, a charge between the two is held where it is, and charging
+    /// starts again only below this. Never drains towards it.
+    public let resumeBelow: Int?
+    /// Pauses charging above this battery temperature, in Celsius.
+    public let heatLimit: Double?
+
+    public init?(limit: Int, resumeBelow: Int? = nil, heatLimit: Double? = nil) {
+        guard Self.limits.contains(limit) else { return nil }
+        if let low = resumeBelow {
+            guard low >= Self.limits.lowerBound, low <= limit - Self.smallestRange else { return nil }
+        }
+        if let heatLimit { guard Self.heatLimits.contains(heatLimit) else { return nil } }
+        self.limit = limit
+        self.resumeBelow = resumeBelow
+        self.heatLimit = heatLimit
+    }
+
+    /// Goes through the same checks as `init`: this arrives over XPC.
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        guard let settings = ChargeSettings(
+            limit: try c.decode(Int.self, forKey: .limit),
+            resumeBelow: try c.decodeIfPresent(Int.self, forKey: .resumeBelow),
+            heatLimit: try c.decodeIfPresent(Double.self, forKey: .heatLimit))
+        else {
+            throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "invalid charge settings"))
+        }
+        self = settings
+    }
+
+    private enum CodingKeys: String, CodingKey { case limit, resumeBelow, heatLimit }
+}
+
+public struct ChargeStatus: Codable, Equatable, Sendable {
+    public enum Activity: String, Codable, Sendable {
+        /// No limit asked for.
+        case unlimited
+        case chargingToLimit
+        case atLimit
+        /// Above the limit, coming down.
+        case drainingToLimit
+        /// Inside the range, waiting to fall below its lower end.
+        case holdingInRange
+        case pausedForHeat
+        case chargingToFullOnce
+        /// macOS is recalibrating and ignores every limit until it is done.
+        case calibrating
+        case onBattery
+    }
+
+    /// Nil until the helper has been given any.
+    public var settings: ChargeSettings?
+    public var activity: Activity
+    /// The limit macOS reports, which is the proof that one is in force.
+    public var registeredLimit: Int?
+    public var lastCalibration: Date?
+    /// macOS did not take the limit.
+    public var problem: String?
+
+    public init(settings: ChargeSettings?, activity: Activity, registeredLimit: Int? = nil,
+                lastCalibration: Date? = nil, problem: String? = nil) {
+        self.settings = settings
+        self.activity = activity
+        self.registeredLimit = registeredLimit
+        self.lastCalibration = lastCalibration
+        self.problem = problem
+    }
+}
+
+// MARK: - power
+
+public enum ThermalPressure: String, Codable, Sendable {
+    case nominal = "Nominal", moderate = "Moderate", heavy = "Heavy"
+    case trapping = "Trapping", sleeping = "Sleeping"
+
+    /// Whether the Mac is slowing down to cool off.
+    public var isThrottling: Bool { self != .nominal }
+}
+
+/// What only root can measure. Watts are averages since the previous report.
+public struct PowerReport: Codable, Equatable, Sendable {
+    /// The whole CPU, system processes included.
+    public var cpu: Double?
+    public var gpu: Double?
+    public var neuralEngine: Double?
+    public var thermalPressure: ThermalPressure?
+    /// Processes that belong to no user logged in at the screen, together.
+    /// Nil until there are two readings to compare.
+    public var systemProcesses: ProcessCPUPower?
+    /// All processes, split by kind of core.
+    public var allProcesses: ProcessCPUPower?
+
+    public init(cpu: Double? = nil, gpu: Double? = nil, neuralEngine: Double? = nil,
+                thermalPressure: ThermalPressure? = nil, systemProcesses: ProcessCPUPower? = nil,
+                allProcesses: ProcessCPUPower? = nil) {
+        self.cpu = cpu
+        self.gpu = gpu
+        self.neuralEngine = neuralEngine
+        self.thermalPressure = thermalPressure
+        self.systemProcesses = systemProcesses
+        self.allProcesses = allProcesses
+    }
+}

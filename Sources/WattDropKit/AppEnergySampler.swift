@@ -45,7 +45,7 @@ public struct AppPower: Equatable, Sendable, Identifiable {
 ///
 /// That is the user's own processes, not the whole CPU: WindowServer and the
 /// other system daemons are refused.
-public struct ProcessCPUPower: Equatable, Sendable {
+public struct ProcessCPUPower: Codable, Equatable, Sendable {
     public let performanceWatts: Double
     public let efficiencyWatts: Double
     public var watts: Double { performanceWatts + efficiencyWatts }

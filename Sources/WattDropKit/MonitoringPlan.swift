@@ -10,6 +10,8 @@ public struct PanelSections: OptionSet, Hashable, Sendable {
     public static let hardware = PanelSections(rawValue: 4)
     public static let battery = PanelSections(rawValue: 8)
     public static let awake = PanelSections(rawValue: 16)
+    public static let temperatures = PanelSections(rawValue: 32)
+    public static let fan = PanelSections(rawValue: 64)
 }
 
 /// Everything the app does repeatedly, given what is on screen.

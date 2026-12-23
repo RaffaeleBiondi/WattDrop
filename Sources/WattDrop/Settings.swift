@@ -83,6 +83,11 @@ final class Settings: ObservableObject {
     @Published var openSections: PanelSections {
         didSet { defaults.set(openSections.rawValue, forKey: "openSections") }
     }
+    /// Which sections the menu-bar panel shows below the runtime, in order. None
+    /// to begin with: everything is in the window.
+    @Published var panelSections: [PanelSections] {
+        didSet { defaults.set(panelSections.map(\.rawValue), forKey: "panelSections") }
+    }
     @Published var historyWindow: PowerHistory.Window {
         didSet { defaults.set(historyWindow.rawValue, forKey: "historyWindow") }
     }
@@ -106,6 +111,7 @@ final class Settings: ObservableObject {
             ?? .iconOnly
         theme = Theme(rawValue: defaults.string(forKey: "theme") ?? "") ?? .system
         openSections = PanelSections(rawValue: defaults.integer(forKey: "openSections"))
+        panelSections = (defaults.array(forKey: "panelSections") as? [Int] ?? []).map(PanelSections.init(rawValue:))
         historyWindow = (defaults.object(forKey: "historyWindow") as? Int)
             .flatMap(PowerHistory.Window.init(rawValue:)) ?? .oneHour
         hiddenSeries = Set((defaults.stringArray(forKey: "hiddenSeries") ?? [])
