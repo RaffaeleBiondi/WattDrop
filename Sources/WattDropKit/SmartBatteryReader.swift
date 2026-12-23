@@ -139,7 +139,10 @@ public struct SmartBatteryReader {
         // roughly 15%.
         let cells = ((props["BatteryData"] as? [String: Any])?["CellVoltage"] as? [Any])?.count ?? 3
         let nominalVolts = Double(max(1, cells)) * 3.8
+        // An M1 Pro on macOS 27.0 has no raw figure. There the gauge's own goes by
+        // another name; it agreed with the SMC's `B0RM` to within 3 mAh.
         let remainingMah = capacity("AppleRawCurrentCapacity", in: props, batteryData)
+            ?? double(batteryData["RemainingCapacity"])
         let fullMah = capacity("NominalChargeCapacity", in: props, batteryData)
             ?? capacity("AppleRawMaxCapacity", in: props, batteryData)
         let remainingWh = remainingMah.map { $0 / 1000 * nominalVolts }
