@@ -33,6 +33,8 @@ final class HelperModel: ObservableObject {
     @Published var problem: String?
 
     var isReady: Bool { state == .ready }
+    /// Whether the app is keeping the fan from Apple.
+    var holdsFan: Bool { held != nil }
 
     private let connection: HelperConnection
     /// Kept so that it can be renewed. Nil while the fan is Apple's.
@@ -151,7 +153,12 @@ final class HelperModel: ObservableObject {
     /// Only while something shows it: the helper measures nothing otherwise.
     func refreshPower() async {
         guard isReady else { return }
-        await refresh { self.power = try await self.connection.powerReport() }
+        await refresh {
+            do { self.power = try await self.connection.powerReport() } catch {
+                self.power = nil    // an old report must not pass for a new one
+                throw error
+            }
+        }
     }
 
     func forgetPower() { power = nil }
@@ -165,6 +172,16 @@ final class HelperModel: ObservableObject {
     /// Something done in the background. Its success does not wipe out a
     /// message the user may not have read yet.
     private func refresh(_ work: () async throws -> Void) async {
-        do { try await work() } catch { problem = error.localizedDescription }
+        do {
+            try await work()
+        } catch {
+            problem = error.localizedDescription
+            // It may have been removed behind the app's back.
+            guard state == .ready, await connection.version() == nil else { return }
+            state = .missing
+            fan = nil
+            charge = nil
+            power = nil
+        }
     }
 }

@@ -6,12 +6,12 @@ import UserNotifications
 
 /// User-adjustable state, persisted in `UserDefaults`.
 ///
-/// A note on the two markers: macOS exposes no public API for setting a
-/// hardware charge limit — apps that enforce one write SMC registers through a
-/// privileged root helper. This app deliberately does not do that. The handle
-/// and the dashed line are *charge markers*: you set where you want the pack to
-/// sit, the panel shows your charge against them, and the app tells you when
-/// they are crossed. Nothing here changes how the Mac charges.
+/// A note on the two markers: on their own the handle and the dashed line are
+/// *charge markers*. You set where you want the pack to sit, the panel shows
+/// your charge against them, and the app tells you when they are crossed. Only
+/// with the helper installed and a charge limit turned on does the handle stand
+/// for something that changes how the Mac charges, and that limit is the
+/// helper's: it is not kept here.
 @MainActor
 final class Settings: ObservableObject {
     static let shared = Settings()
@@ -95,6 +95,12 @@ final class Settings: ObservableObject {
         didSet { defaults.set(hiddenSeries.map(\.rawValue).sorted(), forKey: "hiddenSeries") }
     }
 
+    /// How the fan was last set. The helper forgets it when the app quits, so the
+    /// app asks again at the next launch.
+    @Published var fan: FanPreferences {
+        didSet { if let data = try? JSONEncoder().encode(fan) { defaults.set(data, forKey: "fan") } }
+    }
+
     private let defaults = UserDefaults.standard
 
     private init() {
@@ -114,6 +120,8 @@ final class Settings: ObservableObject {
         panelSections = (defaults.array(forKey: "panelSections") as? [Int] ?? []).map(PanelSections.init(rawValue:))
         historyWindow = (defaults.object(forKey: "historyWindow") as? Int)
             .flatMap(PowerHistory.Window.init(rawValue:)) ?? .oneHour
+        fan = defaults.data(forKey: "fan")
+            .flatMap { try? JSONDecoder().decode(FanPreferences.self, from: $0) } ?? FanPreferences()
         hiddenSeries = Set((defaults.stringArray(forKey: "hiddenSeries") ?? [])
             .compactMap(HistorySeries.init(rawValue:)))
     }
@@ -166,14 +174,16 @@ final class MarkerWatcher {
         let floor = settings.resumeFloor * 100
 
         if previous < target, s.percent >= target, s.externalConnected {
-            notify("Charge target reached", "The battery is at \(Int(s.percent))%.")
+            Notifier.post("Charge target reached", "The battery is at \(Int(s.percent))%.")
         }
         if previous > floor, s.percent <= floor, !s.externalConnected {
-            notify("Below your floor", "The battery has dropped to \(Int(s.percent))%.")
+            Notifier.post("Below your floor", "The battery has dropped to \(Int(s.percent))%.")
         }
     }
+}
 
-    private func notify(_ title: String, _ body: String) {
+enum Notifier {
+    static func post(_ title: String, _ body: String) {
         let center = UNUserNotificationCenter.current()
         center.getNotificationSettings { settings in
             guard settings.authorizationStatus == .authorized else { return }

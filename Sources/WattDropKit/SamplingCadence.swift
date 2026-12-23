@@ -34,4 +34,10 @@ public enum SamplingCadence {
 
     /// Between looks at what keeps the Mac awake, which changes rarely.
     public static let awakeInterval: TimeInterval = 5
+
+    /// Between readings of the temperatures and the fan.
+    public static let sensorInterval: TimeInterval = 2
+
+    /// Between questions to the helper about what it is doing.
+    public static let helperInterval: TimeInterval = 3
 }

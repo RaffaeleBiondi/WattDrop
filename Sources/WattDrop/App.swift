@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import WattDropKit
 import SwiftUI
 
@@ -17,6 +18,7 @@ enum WattDropMain {
             return
         }
         if args.contains("--ports") { PortsProbe.run(); return }
+        if MainActor.assumeIsolated({ WindowPreview.runIfRequested(args) }) { return }
         if MainActor.assumeIsolated({ HistoryPreview.run(args) }) { return }
         if args.contains("--smc") {
             guard let smc = SMCReader() else { print("no AppleSMC"); return }
@@ -112,7 +114,7 @@ enum WattDropMain {
         let app = NSApplication.shared
         let delegate = AppDelegate()
         app.delegate = delegate
-        // Menu-bar only: no Dock tile, no main menu.
+        // Menu-bar only: no Dock tile, no main menu, until the window opens.
         app.setActivationPolicy(.accessory)
         app.run()
     }
@@ -124,12 +126,26 @@ enum WattDropMain {
 final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private var statusItem: NSStatusItem!
     private var popover: NSPopover!
-    private let monitor = PowerMonitor(
-        openSections: Settings.shared.openSections, historyWindow: Settings.shared.historyWindow)
+    private let helper: HelperModel
+    private let monitor: PowerMonitor
+    private let proposal = ChargeProposal()
+    private var window: WindowController!
+    private var subscriptions = Set<AnyCancellable>()
+    private var watch = CalibrationNotice()
     private let markers = MarkerWatcher()
     private let anchor = AnchorWindow()
     private var shownLabel: StatusLabel?
     private var appearanceObserver: NSKeyValueObservation?
+
+    override init() {
+        helper = HelperModel(connection: HelperClient())
+        let settings = Settings.shared
+        monitor = PowerMonitor(
+            helper: helper,
+            panelSections: PanelLayout.visible(settings.panelSections, open: settings.openSections),
+            historyWindow: settings.historyWindow)
+        super.init()
+    }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
@@ -145,19 +161,33 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         popover.delegate = self
         // The panel is as tall as what it shows, and the popover follows it as
         // devices come and go.
-        let panel = NSHostingController(rootView: PanelRoot(monitor: monitor))
+        let panel = NSHostingController(rootView: PanelRoot(
+            monitor: monitor, helper: helper,
+            openWindow: { [weak self] in self?.openWindow() },
+            propose: { [weak self] settings in
+                self?.proposal.settings = settings
+                self?.openWindow(on: .battery)
+            }))
         panel.sizingOptions = .preferredContentSize
         popover.contentViewController = panel
         appearanceObserver = NSApp.observe(\.effectiveAppearance) { [weak self] _, _ in
             MainActor.assumeIsolated { self?.applyTheme() }
         }
 
-        monitor.showsWattsInMenuBar = Settings.shared.menuBarStyle == .iconAndWatts
-        monitor.onSnapshot = { [weak self] snapshot in
-            self?.updateStatusLabel()
-            self?.markers.check(snapshot, settings: .shared)
+        window = WindowController { [monitor, helper, proposal] navigation in
+            WindowRoot(monitor: monitor, helper: helper, proposal: proposal, navigation: navigation)
         }
-        updateStatusLabel()
+        window.onVisiblePage = { [weak self] page in self?.windowShows(page) }
+
+        followSettings()
+        monitor.onSnapshot = { [weak self] snapshot in
+            guard let self else { return }
+            self.updateStatusLabel()
+            // With a real limit in force there is nothing left to remind of.
+            if !self.helper.limitsCharge { self.markers.check(snapshot, settings: .shared) }
+            self.watch.check(snapshot, helper: self.helper)
+        }
+        Task { await startHelper() }
         markers.check(monitor.snapshot, settings: .shared)
 
         // A full menu bar can leave the status item unreachable, so there is
@@ -222,8 +252,70 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         }
     }
 
+    /// The helper would give the fan back by itself a few seconds after the app
+    /// is gone. Asking is quicker, but quitting must not hang on the answer.
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard helper.holdsFan else { return .terminateNow }
+        var hasReplied = false
+        func reply() {
+            guard !hasReplied else { return }
+            hasReplied = true
+            sender.reply(toApplicationShouldTerminate: true)
+        }
+        Task {
+            await helper.setFan(.automatic)
+            reply()
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { reply() }
+        return .terminateLater
+    }
+
     func applicationWillTerminate(_ notification: Notification) {
         monitor.saveHistory()
+    }
+
+    // MARK: - window and settings
+
+    private func openWindow(on page: WindowPage? = nil) {
+        if popover.isShown { popover.performClose(nil) }
+        window.show(page: page)
+    }
+
+    private func windowShows(_ page: WindowPage?) {
+        let settings = Settings.shared
+        monitor.windowSections = page.map {
+            $0.measures(chosen: settings.panelSections, open: settings.openSections)
+        }
+        // It may have been installed or removed since the last look.
+        if page != nil, !helper.isReady { Task { await startHelper() } }
+    }
+
+    /// The window changes the settings; what depends on them follows here.
+    /// Published values arrive before they are stored, hence the detour through
+    /// the run loop.
+    private func followSettings() {
+        let settings = Settings.shared
+        settings.objectWillChange.receive(on: RunLoop.main).sink { [weak self] _ in
+            self?.settingsChanged()
+        }.store(in: &subscriptions)
+        settingsChanged()
+    }
+
+    private func settingsChanged() {
+        let settings = Settings.shared
+        monitor.showsWattsInMenuBar = settings.menuBarStyle == .iconAndWatts
+        monitor.panelSections = PanelLayout.visible(settings.panelSections, open: settings.openSections)
+        if window.visiblePage == .menuBar { windowShows(.menuBar) }
+        applyTheme()
+        updateStatusLabel()
+    }
+
+    /// Looks for the helper and, if it is there, asks for the fan as it was.
+    private func startHelper() async {
+        await helper.check()
+        guard helper.isReady, !helper.holdsFan, let limits = helper.fan?.limits else { return }
+        let command = Settings.shared.fan.command(for: limits, now: helper.fan?.rpm)
+        if command != .automatic { await helper.setFan(command) }
     }
 
     /// True when the bitmap contains more than one distinct colour, i.e. the
@@ -257,33 +349,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private func updateStatusLabel() {
         guard let button = statusItem.button else { return }
         let s = monitor.snapshot
-        let title: String
-        switch Settings.shared.menuBarStyle {
-        case .iconOnly: title = ""
-        case .iconAndPercent: title = " \(Int(s.percent.rounded()))%"
-        case .iconAndWatts: title = String(format: " %.0fW", s.systemLoad)
-        }
         let label = StatusLabel(
-            icon: Settings.shared.showsBatteryIcon
-                ? .battery(symbolName(for: s)) : .drop(pluggedIn: s.externalConnected),
-            title: title, toolTip: tooltip(for: s))
+            icon: Settings.shared.showsBatteryIcon ? .battery(for: s) : .drop(pluggedIn: s.externalConnected),
+            title: Settings.shared.menuBarStyle.text(for: s), toolTip: tooltip(for: s))
         guard label != shownLabel else { return }
 
         if label.icon != shownLabel?.icon { button.image = label.icon.image }
         if label.title != shownLabel?.title { button.title = label.title }
         if label.toolTip != shownLabel?.toolTip { button.toolTip = label.toolTip }
         shownLabel = label
-    }
-
-    private func symbolName(for s: PowerSnapshot) -> String {
-        if s.isCharging { return "battery.100.bolt" }
-        switch s.percent {
-        case ..<10: return "battery.0"
-        case ..<35: return "battery.25"
-        case ..<60: return "battery.50"
-        case ..<85: return "battery.75"
-        default: return "battery.100"
-        }
     }
 
     private func tooltip(for s: PowerSnapshot) -> String {
@@ -297,34 +371,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         }
         if let name = s.adapterName { lines.append(name) }
         return lines.joined(separator: "\n")
-    }
-
-    @objc private func setMenuBarStyle(_ sender: NSMenuItem) {
-        guard let raw = sender.representedObject as? String,
-              let style = Settings.MenuBarStyle(rawValue: raw) else { return }
-        Settings.shared.menuBarStyle = style
-        monitor.showsWattsInMenuBar = style == .iconAndWatts
-        updateStatusLabel()
-    }
-
-    @objc private func setTheme(_ sender: NSMenuItem) {
-        guard let raw = sender.representedObject as? String,
-              let theme = Settings.Theme(rawValue: raw) else { return }
-        Settings.shared.theme = theme
-        applyTheme()
-    }
-
-    @objc private func toggleBatteryIcon() {
-        Settings.shared.showsBatteryIcon.toggle()
-        updateStatusLabel()
-    }
-
-    @objc private func toggleChargeAlerts() {
-        Settings.shared.chargeAlerts.toggle()
-    }
-
-    @objc private func toggleLaunchAtLogin() {
-        Settings.shared.setLaunchAtLogin(!Settings.shared.launchAtLogin)
     }
 
     @objc private func statusItemClicked(_ sender: NSStatusBarButton) {
@@ -355,11 +401,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     /// goes light or dark with the wallpaper behind the menu bar. The panel
     /// should match the rest of the system instead, or whatever was chosen.
     private func applyTheme() {
-        switch Settings.shared.theme {
-        case .system: popover.appearance = NSApp.effectiveAppearance
-        case .light: popover.appearance = NSAppearance(named: .aqua)
-        case .dark: popover.appearance = NSAppearance(named: .darkAqua)
-        }
+        popover.appearance = Settings.shared.theme.appearance ?? NSApp.effectiveAppearance
     }
 
     func popoverWillShow(_ notification: Notification) {
@@ -405,76 +447,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 
     private func showMenu() {
         let menu = NSMenu()
-        let s = monitor.snapshot
-        if let name = s.adapterName {
-            menu.addItem(withTitle: name, action: nil, keyEquivalent: "")
-            menu.addItem(.separator())
-        }
-        if let health = s.health {
-            menu.addItem(withTitle: String(format: "Health %.0f%%", health), action: nil, keyEquivalent: "")
-        }
-        if let cycles = s.cycleCount {
-            menu.addItem(withTitle: "\(cycles) cycles", action: nil, keyEquivalent: "")
-        }
-        if let temp = s.temperature {
-            menu.addItem(withTitle: String(format: "%.1f\u{00B0}C", temp), action: nil, keyEquivalent: "")
-        }
-        menu.addItem(.separator())
-
-        let styleItem = NSMenuItem(title: "Menu Bar Shows", action: nil, keyEquivalent: "")
-        let styleMenu = NSMenu()
-        for style in Settings.MenuBarStyle.allCases {
-            let item = NSMenuItem(title: style.title, action: #selector(setMenuBarStyle(_:)), keyEquivalent: "")
-            item.target = self
-            item.representedObject = style.rawValue
-            item.state = Settings.shared.menuBarStyle == style ? .on : .off
-            styleMenu.addItem(item)
-        }
-        styleMenu.addItem(.separator())
-        let battery = NSMenuItem(
-            title: "Battery Icon", action: #selector(toggleBatteryIcon), keyEquivalent: "")
-        battery.target = self
-        battery.state = Settings.shared.showsBatteryIcon ? .on : .off
-        battery.toolTip = "Show the charge level instead of the WattDrop icon"
-        styleMenu.addItem(battery)
-        styleItem.submenu = styleMenu
-        menu.addItem(styleItem)
-
-        let themeItem = NSMenuItem(title: "Theme", action: nil, keyEquivalent: "")
-        let themeMenu = NSMenu()
-        for theme in Settings.Theme.allCases {
-            let item = NSMenuItem(title: theme.title, action: #selector(setTheme(_:)), keyEquivalent: "")
-            item.target = self
-            item.representedObject = theme.rawValue
-            item.state = Settings.shared.theme == theme ? .on : .off
-            themeMenu.addItem(item)
-        }
-        themeItem.submenu = themeMenu
-        menu.addItem(themeItem)
-
-        let alerts = NSMenuItem(
-            title: "Charge Alerts", action: #selector(toggleChargeAlerts), keyEquivalent: "")
-        alerts.target = self
-        alerts.state = Settings.shared.chargeAlerts ? .on : .off
-        alerts.toolTip = "Show two markers on the battery bar, and notify when the charge crosses them"
-        menu.addItem(alerts)
-
-        if !statusItemIsReachable {
-            let text = Hotkey.shared.isRegistered
-                ? "Menu bar is full \u{2013} press \u{2325}\u{2318}P to open"
-                : "Menu bar is full \u{2013} free a slot to see this item"
-            let warning = NSMenuItem(title: text, action: nil, keyEquivalent: "")
-            warning.isEnabled = false
-            menu.addItem(warning)
-        }
-
-        menu.addItem(.separator())
-        let login = NSMenuItem(
-            title: "Launch at Login", action: #selector(toggleLaunchAtLogin), keyEquivalent: ""
-        )
-        login.target = self
-        login.state = Settings.shared.launchAtLogin ? .on : .off
-        menu.addItem(login)
+        let open = NSMenuItem(title: "Open WattDrop", action: #selector(openFromMenu), keyEquivalent: "")
+        open.target = self
+        menu.addItem(open)
         menu.addItem(.separator())
         menu.addItem(withTitle: "Quit WattDrop", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
 
@@ -482,61 +457,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         statusItem.button?.performClick(nil)
         statusItem.menu = nil
     }
-}
 
-/// Wraps the panel so it re-renders whenever the monitor publishes.
-struct PanelRoot: View {
-    @ObservedObject var monitor: PowerMonitor
-    @ObservedObject var settings = Settings.shared
+    @objc private func openFromMenu() { openWindow() }
 
-    /// Set once the panel has been measured.
-    @State private var height: CGFloat = 0
-
-    var body: some View {
-        // With every section open the panel can outgrow a small screen.
-        let room = (NSScreen.main?.visibleFrame.height ?? 800) - 24
-        Group {
-            if height > room {
-                ScrollView(.vertical) { panel }.frame(height: room)
-            } else {
-                panel
-            }
-        }
-        // When the panel's height changes there is a moment when the popover
-        // still has the old one. Content that does not fit is centred by
-        // default, which would jolt the whole panel; hold it by the top.
-        .frame(minHeight: 0, maxHeight: .infinity, alignment: .top)
-    }
-
-    private var panel: some View {
-        PanelView(
-            snapshot: monitor.panelSnapshot,
-            target: settings.chargeTarget,
-            floor: settings.resumeFloor,
-            showsMarkers: settings.chargeAlerts,
-            panelWidth: Settings.panelWidth,
-            rows: monitor.panelRows,
-            runtimeText: monitor.panelRuntime,
-            charge: monitor.panelCharge,
-            session: monitor.panelSession,
-            awake: monitor.panelAwake,
-            open: settings.openSections,
-            onToggle: { section in
-                settings.openSections.formSymmetricDifference(section)
-                monitor.openSections = settings.openSections
-            },
-            history: monitor.panelHistory,
-            hardware: monitor.panelHardware,
-            historyWindow: Binding(get: { settings.historyWindow }, set: {
-                settings.historyWindow = $0
-                monitor.historyWindow = $0
-            }),
-            hiddenSeries: $settings.hiddenSeries,
-            hasBattery: monitor.hasBattery,
-            onTargetChange: { settings.setTarget($0) },
-            onFloorChange: { settings.setFloor($0) }
-        )
-        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
+    /// Opening the app again, from the Finder or Spotlight, asks for its window.
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
+        openWindow()
+        return false
     }
 }
 
@@ -629,6 +556,7 @@ enum Renderer {
                 AwakeRow(holder: .init(pid: 1, name: "VLC", reason: .display, since: nil), duration: "42m", icon: nil),
                 AwakeRow(holder: .init(pid: 2, name: "caffeinate", reason: .other, since: nil), duration: "4m", icon: nil),
             ],
+            sections: PanelLayout.canonical,
             open: open,
             history: HistoryPage(HistoryPreview.sampleDay(), window: .day),
             hardware: HardwarePreview.sample("partial"),

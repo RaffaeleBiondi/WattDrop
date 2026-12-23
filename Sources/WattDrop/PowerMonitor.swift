@@ -48,8 +48,30 @@ final class PowerMonitor: ObservableObject {
     /// The components' share, only while that section is on screen.
     @Published private(set) var panelHardware: HardwareBreakdown?
 
-    /// Which sections are open. Closing one stops the work behind it.
-    var openSections: PanelSections = .apps {
+    /// Every temperature and the fan, only while something shows them.
+    @Published private(set) var panelTemperatures: [TemperatureReading] = []
+    @Published private(set) var panelHottest: Double?
+    @Published private(set) var panelFanRPM: Double?
+    @Published private(set) var fanLimits: FanLimits?
+
+    /// Measures what only root can. The monitor asks it when it is needed.
+    private let helper: HelperModel
+
+    /// The sections of the panel whose contents show while it is open.
+    var panelSections: PanelSections {
+        didSet { if panelSections != oldValue { viewersChanged() } }
+    }
+    /// What the page of the window that can be seen needs, in the same terms.
+    /// Nil while there is none.
+    var windowSections: PanelSections? {
+        didSet { if windowSections != oldValue { viewersChanged() } }
+    }
+    private var isPanelOpen = false
+
+    /// What the panel and the window need between them. Dropping a section stops
+    /// the work behind it. With neither on screen it is what the panel will want
+    /// next, which is what a baseline is kept for.
+    private var openSections: PanelSections {
         didSet { if openSections != oldValue { sectionsChanged(from: oldValue) } }
     }
     var historyWindow: PowerHistory.Window = .oneHour {
@@ -62,6 +84,7 @@ final class PowerMonitor: ObservableObject {
         didSet { if showsWattsInMenuBar != oldValue { reschedule() } }
     }
 
+    /// Whether someone is looking, at the panel or at the window.
     private var isPanelVisible = false
     private var isDisplayAsleep = false
 
@@ -82,6 +105,8 @@ final class PowerMonitor: ObservableObject {
     /// trade places every few seconds, which is far more distracting than the
     /// small lag this introduces.
     private var appSmoothed: [Int32: Double] = [:]
+    /// The same for the system's processes. Nil without the helper.
+    private var systemSmoothed: Double?
 
     /// Every reading goes in here, whether or not the chart is open.
     private let historyStore = HistoryStore()
@@ -97,6 +122,11 @@ final class PowerMonitor: ObservableObject {
     /// it runs on its own slower cadence, and only while something shows it.
     private var appTimer: Timer?
     private var awakeTimer: Timer?
+    private var sensorTimer: Timer?
+    private var helperTimer: Timer?
+    private let temperatures = TemperatureSampler()
+    /// The fan is read here, not by the helper, so that it shows without one.
+    private var fanReader: SMCReader?
     private var powerSource: CFRunLoopSource?
 
     /// Seconds that do not jump when the wall clock is corrected.
@@ -107,11 +137,13 @@ final class PowerMonitor: ObservableObject {
                        displayAsleep: isDisplayAsleep, open: openSections)
     }
 
-    init(openSections: PanelSections = .apps, historyWindow: PowerHistory.Window = .oneHour) {
+    init(helper: HelperModel, panelSections: PanelSections = [], historyWindow: PowerHistory.Window = .oneHour) {
+        self.helper = helper
         history = historyStore.load()
         batterySession = BatterySessionTracker(saved: UserDefaults.standard.data(forKey: Self.sessionKey)
             .flatMap { try? JSONDecoder().decode(BatterySession.self, from: $0) })
-        self.openSections = openSections
+        self.panelSections = panelSections
+        openSections = panelSections
         self.historyWindow = historyWindow
         if plan.keepsProcessBaseline { rebaselineApps() }
         refresh()
@@ -124,17 +156,40 @@ final class PowerMonitor: ObservableObject {
         timer?.invalidate()
         appTimer?.invalidate()
         awakeTimer?.invalidate()
+        sensorTimer?.invalidate()
+        helperTimer?.invalidate()
         if let powerSource { CFRunLoopSourceInvalidate(powerSource) }
     }
 
     // MARK: - panel
 
-    /// Catches the panel up before it appears.
+    func panelWillOpen() {
+        isPanelOpen = true
+        viewersChanged()
+    }
+
+    func panelDidClose() {
+        isPanelOpen = false
+        viewersChanged()
+    }
+
+    private func viewersChanged() {
+        let isWatched = isPanelOpen || windowSections != nil
+        let needed = isWatched
+            ? (isPanelOpen ? panelSections : []).union(windowSections ?? []) : panelSections
+        // In this order nothing is measured for a viewer who has gone, and the
+        // first look already includes everything it needs.
+        if !isWatched { stopShowing() }
+        openSections = needed
+        if isWatched { startShowing() }
+    }
+
+    /// Catches the views up before they appear.
     ///
     /// The held values are stale by now, and gliding out of them would make the
     /// panel lurch from an old reading to the current one every time it opens,
     /// so this publish is instant and only later ones animate.
-    func panelWillOpen() {
+    private func startShowing() {
         guard !isPanelVisible else { return }
         isPanelVisible = true
         isDisplayAsleep = false     // someone is evidently looking at it
@@ -146,6 +201,8 @@ final class PowerMonitor: ObservableObject {
             if plan.drawsHistory { publishHistory() }
             if plan.awake != nil { refreshAwake() }
         }
+        if plan.sensors != nil { refreshSensors() }
+        askHelper()
         reschedule()
         lookAgainSoonIfEmpty()
     }
@@ -156,7 +213,7 @@ final class PowerMonitor: ObservableObject {
         if plan.processes != nil, panelRows.isEmpty { appTimer?.fireDate = Date(timeIntervalSinceNow: 1.1) }
     }
 
-    func panelDidClose() {
+    private func stopShowing() {
         guard isPanelVisible else { return }
         isPanelVisible = false
         appSmoothed.removeAll()
@@ -164,6 +221,8 @@ final class PowerMonitor: ObservableObject {
         panelSession = nil
         panelAwake = []
         closeHardware()
+        closeSensors()
+        helper.forgetPower()
         reschedule()
     }
 
@@ -187,6 +246,12 @@ final class PowerMonitor: ObservableObject {
             refreshAwake()
         }
         if !plan.readsHardware { closeHardware() }
+        if plan.sensors == nil {
+            closeSensors()
+        } else if old.isDisjoint(with: [.temperatures, .fan]) {
+            refreshSensors()
+        }
+        if plan.processes == nil { helper.forgetPower() }
         // Whatever was measured before a section closed is out of date.
         if !openSections.contains(.apps) {
             appSmoothed.removeAll()
@@ -227,6 +292,14 @@ final class PowerMonitor: ObservableObject {
         if awakeTimer?.timeInterval != plan.awake {
             awakeTimer?.invalidate()
             awakeTimer = plan.awake.map { repeating(every: $0) { $0.refreshAwake() } }
+        }
+        if sensorTimer?.timeInterval != plan.sensors {
+            sensorTimer?.invalidate()
+            sensorTimer = plan.sensors.map { repeating(every: $0) { $0.refreshSensors() } }
+        }
+        if helperTimer?.timeInterval != plan.helper {
+            helperTimer?.invalidate()
+            helperTimer = plan.helper.map { repeating(every: $0) { $0.askHelper() } }
         }
     }
 
@@ -291,6 +364,8 @@ final class PowerMonitor: ObservableObject {
         observe(NSWorkspace.didWakeNotification) {
             $0.reader.handleWake()
             $0.hardware.stop()      // reopened by the next pass
+            $0.temperatures.reconnect()
+            $0.fanReader = nil
             $0.resume()
         }
     }
@@ -319,7 +394,12 @@ final class PowerMonitor: ObservableObject {
     }
 
     /// One pass over the process table serves both sections that need it.
+    ///
+    /// The helper's report is asked for alongside and used at the next pass:
+    /// it averages over the same few seconds, and waiting for it would hold up
+    /// the figures that do not need it.
     private func refreshProcesses() {
+        if helper.isReady { Task { await helper.refreshPower() } }
         let measured = energy.sample(appNames: RunningApps.names())
         if !measured.isEmpty {
             baselineAt = now
@@ -330,7 +410,8 @@ final class PowerMonitor: ObservableObject {
 
     private func refreshHardware() {
         hardware.start()
-        let breakdown = hardware.sample(macLoad: snapshot.macLoad, processes: energy.cpuPower)
+        let breakdown = hardware.sample(
+            macLoad: snapshot.macLoad, processes: energy.cpuPower, report: helper.power)
         if panelHardware != breakdown { panelHardware = breakdown }
     }
 
@@ -349,18 +430,15 @@ final class PowerMonitor: ObservableObject {
             smoothedRows.append(AppPower(pid: app.pid, name: app.name, watts: value))
         }
         appSmoothed = appSmoothed.filter { seen.contains($0.key) }
-        smoothedRows.sort { ($0.watts, $1.name) > ($1.watts, $0.name) }
 
-        // Below this a row says nothing useful and just looks broken.
-        let top = Array(smoothedRows.filter { $0.watts >= 0.05 }.prefix(Ref.appRowCount))
-        var out = top.map {
-            DrawRow(id: $0.pid, name: $0.name, watts: $0.watts,
-                    icon: RunningApps.icon(for: $0.pid), isSystem: false)
+        if let watts = helper.power?.systemProcesses?.watts {
+            systemSmoothed = systemSmoothed.map { $0 + (watts - $0) * 0.4 } ?? watts
+        } else {
+            systemSmoothed = nil
         }
-        let attributed = smoothedRows.reduce(0) { $0 + $1.watts }
-        let remainder = max(0, snapshot.macLoad - attributed)
-        out.append(DrawRow(id: -1, name: "System & display", watts: remainder,
-                           icon: nil, isSystem: true))
+        let list = DrawRows(apps: smoothedRows, limit: Ref.appRowCount,
+                            systemProcesses: systemSmoothed, macLoad: snapshot.macLoad)
+        let out = DrawRow.rows(list) { RunningApps.icon(for: $0) }
         if panelRows != out { panelRows = out }
     }
 
@@ -433,6 +511,43 @@ final class PowerMonitor: ObservableObject {
                      icon: RunningApps.icon(for: holder.pid))
         }
         if panelAwake != rows { panelAwake = rows }
+    }
+
+    // MARK: - temperatures, fan and helper
+
+    /// Reading a hundred and more sensors takes long enough to be seen in an
+    /// animation, so it happens elsewhere. It may finish after everyone left.
+    private func refreshSensors() {
+        if fanReader == nil { fanReader = SMCReader() }
+        let rpm = fanReader?.double("F0Ac").flatMap { (0..<20_000).contains($0) ? $0 : nil }
+        if panelFanRPM != rpm { panelFanRPM = rpm }
+        if fanLimits == nil, let low = fanReader?.double("F0Mn"), let high = fanReader?.double("F0Mx") {
+            fanLimits = FanLimits(minimum: low, maximum: high)
+        }
+        temperatures.start()
+        Task { [weak self, temperatures] in
+            let readings = await temperatures.readings()
+            guard let self, self.plan.sensors != nil else { return }
+            if self.panelTemperatures != readings { self.panelTemperatures = readings }
+            let hottest = TemperatureSummary(readings).hottestChip?.celsius
+            if self.panelHottest != hottest { self.panelHottest = hottest }
+        }
+    }
+
+    private func closeSensors() {
+        temperatures.stop()
+        fanReader = nil
+        if !panelTemperatures.isEmpty { panelTemperatures = [] }
+        panelHottest = nil
+        panelFanRPM = nil
+    }
+
+    private func askHelper() {
+        guard helper.isReady else { return }
+        Task {
+            await helper.refreshFan()
+            await helper.refreshCharge()
+        }
     }
 
     private func publishHistory() {
