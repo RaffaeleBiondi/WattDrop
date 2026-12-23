@@ -106,6 +106,17 @@ struct MainWindow<Battery: View, Fan: View, Temperatures: View>: View {
     }
 }
 
+private struct RenderedOffscreenKey: EnvironmentKey { static let defaultValue = false }
+
+extension EnvironmentValues {
+    /// A sidebar gets the colour of its icons from the window behind it, and
+    /// outside of one they come out black.
+    var isRenderedOffscreen: Bool {
+        get { self[RenderedOffscreenKey.self] }
+        set { self[RenderedOffscreenKey.self] = newValue }
+    }
+}
+
 enum WindowSize {
     static let initial = NSSize(width: 760, height: 560)
     static let minimum = NSSize(width: 740, height: 440)
@@ -125,8 +136,20 @@ struct Sidebar: View {
         .scrollBounceBehavior(.basedOnSize)
     }
 
+    @Environment(\.isRenderedOffscreen) private var isRenderedOffscreen
+    @Environment(\.colorScheme) private var scheme
+
     private func rows(_ pages: [WindowPage]) -> some View {
-        ForEach(pages) { Label($0.title, systemImage: $0.symbol).tag($0) }
+        ForEach(pages) { page in
+            Label { Text(page.title) } icon: {
+                if isRenderedOffscreen {
+                    Image(systemName: page.symbol).foregroundStyle(Palette(scheme).muted)
+                } else {
+                    Image(systemName: page.symbol)
+                }
+            }
+            .tag(page)
+        }
     }
 }
 

@@ -26,8 +26,14 @@ enum WindowPreview {
                  size: detail(size), theme: theme, to: "\(dir)/general-no-helper-\(theme.rawValue).png")
             draw(OverviewPage(data: WindowData(snapshot: .onBattery), helper: helper(.missing)),
                  size: detail(size), theme: theme, to: "\(dir)/overview-no-data-\(theme.rawValue).png")
-            draw(menuBar(style: .iconAndPercent, sections: [.temperatures, .apps, .fan, .awake], open: .apps),
+            draw(menuBar(style: .iconAndPercent, sections: [.temperatures, .apps, .fan, .awake], open: []),
                  size: detail(size), theme: theme, to: "\(dir)/menuBar-chosen-\(theme.rawValue).png")
+            draw(split(.menuBar) {
+                menuBar(style: .iconAndPercent, sections: [.temperatures, .apps, .fan, .awake], open: [])
+            }, size: size, theme: theme, to: "\(dir)/menuBar-window-\(theme.rawValue).png")
+            draw(split(.general) {
+                GeneralPage(helper: helper(.missing), theme: .constant(.system), chargeAlerts: .constant(false))
+            }, size: size, theme: theme, to: "\(dir)/general-install-\(theme.rawValue).png")
             draw(HelperNeededRow(state: .missing, task: "Setting the fan speed").padding(PageStyle.inset),
                  size: NSSize(width: 560, height: 110), theme: theme, to: "\(dir)/helper-row-\(theme.rawValue).png")
             for (name, sections, open) in panels {
@@ -51,40 +57,31 @@ enum WindowPreview {
 
         var body: some View {
             switch navigation.page {
-            case .menuBar: split { menuBar(style: .iconOnly, sections: [], open: []) }
+            case .menuBar: split(.menuBar) { menuBar(style: .iconOnly, sections: [], open: []) }
             case .general:
-                split { GeneralPage(helper: helper, theme: .constant(.system), chargeAlerts: .constant(true)) }
+                split(.general) { GeneralPage(helper: helper, theme: .constant(.system), chargeAlerts: .constant(true)) }
             case .history:
-                split { HistoryPageView(data: data, window: .constant(.day), hidden: .constant([])) }
+                split(.history) { HistoryPageView(data: data, window: .constant(.day), hidden: .constant([])) }
             default:
                 MainWindow(navigation: navigation, settings: .shared, helper: helper, data: data) {
                     PageScaffold(title: "Battery") { _ in BatteryPage(helper: helper, snapshot: data.snapshot) }
                 } fan: {
                     PageScaffold(title: "Fan") { _ in
-                        FanPage(helper: helper, rpm: 2317, hottest: 72,
-                                limits: FanLimits(minimum: 2317, maximum: 6550),
+                        FanPage(helper: helper, rpm: fan.rpm, hottest: fan.hottest, limits: fan.limits,
                                 saved: .constant(FanPreferences(mode: .curve)), hasOtherProgram: false)
                     }
                 } temperatures: {
-                    PageScaffold(title: "Temperatures") { _ in TemperaturePage(readings: Self.readings) }
+                    PageScaffold(title: "Temperatures") { _ in TemperaturePage(readings: readings) }
                 }
             }
         }
+    }
 
-        private func split(@ViewBuilder _ page: () -> some View) -> some View {
-            NavigationSplitView {
-                Sidebar(page: $navigation.page).navigationSplitViewColumnWidth(WindowSize.sidebar)
-                    .toolbar(removing: .sidebarToggle)
-            } detail: { page() }
-        }
-
-        /// Whatever this Mac says, as nothing else has its sensors.
-        private static let readings: [TemperatureReading] = {
-            let sampler = TemperatureSampler()
-            sampler.start()
-            defer { sampler.stop() }
-            return sampler.sample()
-        }()
+    fileprivate static func split(_ page: WindowPage, @ViewBuilder _ content: () -> some View) -> some View {
+        NavigationSplitView {
+            Sidebar(page: .constant(page)).navigationSplitViewColumnWidth(WindowSize.sidebar)
+                .toolbar(removing: .sidebarToggle)
+        } detail: { content() }
     }
 
     private static func menuBar(
@@ -127,14 +124,43 @@ enum WindowPreview {
             awake: [AwakeRow(holder: .init(pid: 1, name: "VLC", reason: .display, since: nil),
                              duration: "42m", icon: nil)],
             history: HistoryPage(HistoryPreview.sampleDay(), window: .day),
-            hardware: HardwarePreview.sample("partial"),
-            hottest: 72, fanRPM: 2317)
+            hardware: HardwarePreview.sample("report"),
+            hottest: hottest, fanRPM: fan.rpm)
+    }()
+
+    /// Following the standard curve.
+    static let fan: FanStatus = {
+        let limits = FanLimits(minimum: 2317, maximum: 6550)!, curve = FanCurve.standard(limits)
+        return FanStatus(command: .curve(curve), limits: limits, rpm: curve.rpm(at: hottest) ?? 0,
+                         target: curve.rpm(at: hottest), hottest: hottest)
+    }()
+
+    private static let hottest = 72.4
+
+    /// This Mac's sensors, as nothing else knows them, with made-up figures.
+    static let readings: [TemperatureReading] = {
+        let sampler = TemperatureSampler()
+        sampler.start()
+        defer { sampler.stop() }
+        var seen: [TemperatureReading.Group: Int] = [:]
+        return sampler.sample().map { sensor in
+            let index = seen[sensor.group, default: 0]
+            seen[sensor.group] = index + 1
+            let top: Double, spread: Double
+            switch sensor.group {
+            case .superCores: (top, spread) = (hottest, 9)
+            case .efficiencyCores: (top, spread) = (61.8, 4)
+            case .gpu: (top, spread) = (58.3, 5)
+            case .battery: (top, spread) = (31.4, 1)
+            case .other: (top, spread) = (54.6, 18)
+            }
+            return TemperatureReading(key: sensor.key, name: sensor.name, group: sensor.group,
+                                      celsius: top - spread * Double(index * 7 % 10) / 10)
+        }
     }()
 
     static func helper(_ state: HelperModel.State) -> HelperModel {
         let isReady = state == .ready
-        let fan = FanStatus(command: .automatic, limits: FanLimits(minimum: 2317, maximum: 6550),
-                            rpm: 2317, hottest: 72)
         let charge = ChargeStatus(settings: ChargeSettings(limit: 80, resumeBelow: 70),
                                   activity: .chargingToLimit, registeredLimit: 80)
         return HelperModel(
@@ -181,7 +207,9 @@ enum WindowPreview {
     /// Without a size, as large as the view wants to be.
     private static func draw(_ view: some View, size: NSSize?, theme: Settings.Theme, to path: String) {
         let scheme: ColorScheme = theme == .dark ? .dark : .light
-        let host = NSHostingView(rootView: view.background { Palette(scheme).backdrop.ignoresSafeArea() })
+        let host = NSHostingView(rootView: view
+            .background { Palette(scheme).backdrop.ignoresSafeArea() }
+            .environment(\.isRenderedOffscreen, true))
         let size = size ?? host.fittingSize
         let window = NSWindow(contentRect: NSRect(origin: .zero, size: size),
                               styleMask: [.borderless], backing: .buffered, defer: false)

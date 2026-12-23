@@ -544,10 +544,12 @@ enum Renderer {
         let scheme: ColorScheme = value(after: "--appearance", in: args) == "light" ? .light : .dark
         let names: [String: PanelSections] = [
             "apps": .apps, "history": .history, "hardware": .hardware,
-            "battery": .battery, "awake": .awake]
-        let open = value(after: "--open", in: args).map {
-            PanelSections($0.split(separator: ",").compactMap { names[String($0)] })
-        } ?? .apps
+            "battery": .battery, "awake": .awake, "temperatures": .temperatures, "fan": .fan]
+        func sections(after option: String) -> [PanelSections]? {
+            value(after: option, in: args).map { $0.split(separator: ",").compactMap { names[String($0)] } }
+        }
+        let open = sections(after: "--open").map { PanelSections($0) } ?? .apps
+        let s = Scale(panelWidth: width)
         let view = PanelView(
             snapshot: snapshot,
             target: Settings.shared.chargeTarget,
@@ -565,10 +567,13 @@ enum Renderer {
                 AwakeRow(holder: .init(pid: 1, name: "VLC", reason: .display, since: nil), duration: "42m", icon: nil),
                 AwakeRow(holder: .init(pid: 2, name: "caffeinate", reason: .other, since: nil), duration: "4m", icon: nil),
             ],
-            sections: PanelLayout.canonical,
+            sections: sections(after: "--sections") ?? PanelLayout.canonical,
             open: open,
             history: HistoryPage(HistoryPreview.sampleDay(), window: .day),
-            hardware: HardwarePreview.sample("partial"),
+            hardware: HardwarePreview.sample("report"),
+            temperatures: AnyView(TemperatureRows(readings: WindowPreview.readings, s: s)),
+            fan: AnyView(FanRow(rpm: WindowPreview.fan.rpm, hottest: WindowPreview.fan.hottest,
+                                status: WindowPreview.fan, s: s)),
             historyWindow: .constant(.day),
             hiddenSeries: .constant([]),
             showsExtras: !args.contains("--reference-only"),

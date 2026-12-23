@@ -128,16 +128,19 @@ struct TemperatureRows: View {
 private extension TemperatureSummary.Group {
     /// The other sensors have nothing in common that an average could describe.
     var detail: String {
-        group == .other ? "hottest of \(count)" : "avg \(TemperatureFormat.celsius(average))"
+        group == .other ? "hottest: \(hottestName)" : "avg \(TemperatureFormat.celsius(average))"
     }
 
+    /// The key where nobody has identified the sensor.
+    var hottestName: String { hottest.name ?? hottest.key }
+
     var explanation: String {
-        "The hottest of \(count) \(count == 1 ? "sensor" : "sensors")"
-            + (group == .other ? "." : ", and the average of them all.")
+        "The hottest of \(count) \(count == 1 ? "sensor" : "sensors") is \(hottestName)."
+            + (group == .other ? "" : " Next to it, the average of them all.")
     }
 
     var spoken: String {
-        var text = "hottest \(TemperatureFormat.spoken(maximum))"
+        var text = "hottest \(hottestName), \(TemperatureFormat.spoken(maximum))"
         if group != .other { text += ", average \(TemperatureFormat.spoken(average))" }
         if let word = level?.word { text += ", \(word)" }
         return text
@@ -334,7 +337,8 @@ private struct GroupCard: View {
 
     private var count: String {
         let all = "\(group.count) \(group.count == 1 ? "sensor" : "sensors")"
-        return sensors.count == group.count ? all : "\(sensors.count) of \(all)"
+        guard sensors.count == group.count else { return "\(sensors.count) of \(all)" }
+        return group.group == .other ? "\(all), hottest: \(group.hottestName)" : all
     }
 
     private func figure(_ caption: String, _ celsius: Double?, _ color: Color, _ weight: Font.Weight) -> some View {

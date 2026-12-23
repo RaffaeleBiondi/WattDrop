@@ -28,6 +28,9 @@ jobs:
       - name: Check the bundle is complete
         run: |
           test -x build/WattDrop.app/Contents/MacOS/WattDrop
+          test -x build/WattDrop.app/Contents/Library/WattDropHelper
+          test "$(shasum -a 256 < build/WattDrop.app/Contents/Library/WattDropHelper | cut -d ' ' -f 1)" = \
+            "$(plutil -extract WattDropHelperSHA256 raw build/WattDrop.app/Contents/Info.plist)"
           test -f build/WattDrop.app/Contents/Info.plist
           test -f build/WattDrop.app/Contents/Resources/AppIcon.icns
           test -f build/WattDrop.app/Contents/Resources/LICENSE

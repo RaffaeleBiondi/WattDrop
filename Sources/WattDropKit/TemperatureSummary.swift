@@ -24,10 +24,11 @@ public enum TemperatureLevel: Int, Comparable, Sendable {
 public struct TemperatureSummary: Equatable, Sendable {
     public struct Group: Equatable, Sendable, Identifiable {
         public let group: TemperatureReading.Group
-        public let maximum: Double
+        public let hottest: TemperatureReading
         public let average: Double
         public let count: Int
         public var id: TemperatureReading.Group { group }
+        public var maximum: Double { hottest.celsius }
         public var level: TemperatureLevel? { TemperatureLevel(maximum, in: group) }
     }
 
@@ -40,9 +41,9 @@ public struct TemperatureSummary: Equatable, Sendable {
     public init(_ readings: [TemperatureReading]) {
         let byGroup = Dictionary(grouping: readings, by: \.group)
         groups = TemperatureReading.Group.allCases.compactMap { group in
-            guard let values = byGroup[group]?.map(\.celsius), let maximum = values.max() else { return nil }
-            return Group(group: group, maximum: maximum,
-                         average: values.reduce(0, +) / Double(values.count), count: values.count)
+            guard let all = byGroup[group], let hottest = all.max(by: { $0.celsius < $1.celsius }) else { return nil }
+            return Group(group: group, hottest: hottest,
+                         average: all.reduce(0) { $0 + $1.celsius } / Double(all.count), count: all.count)
         }
         hottestChip = readings.filter(\.group.isChip).max { $0.celsius < $1.celsius }
     }

@@ -189,8 +189,10 @@ program, `WattDropHelper`, which is not installed until you ask for it in the Ge
 page.
 
 **What it was tried on.** One MacBook Pro M5 (Mac17,2) with macOS 27.3. There the
-mechanisms for the fan and the charge limit were tried by hand. Fan and charge control
-through the finished helper have not been tried on real hardware yet, only in tests with
+mechanisms for the fan and the charge limit were tried by hand. With the finished helper,
+the fan was held at full speed and went back to Apple's control on Auto, when the app quit
+(within a second) and when it was killed (after the 10 seconds of the lease). Curves, sleep
+and the charge limit through the finished helper have only been tried in tests with
 stand-ins. Other Macs are untested.
 
 ### How it is installed
@@ -330,13 +332,16 @@ swift test                                  # 553 tests, no hardware needed
 
 `--render` draws the panel offscreen. States: `charging`, `battery`, `full`,
 `sample`, `charging-phone`, `charging-three`, `battery-two`, `assist-phone` and
-`trickle`. It shows the sections in their usual order, not your choice of them.
-`--render-window` draws into an existing folder, light and dark, from made-up data
-except for the temperatures, which are this Mac's. `--render-hardware` takes the states
+`trickle`. It shows every section in the usual order, or those given with
+`--sections temperatures,fan`; `--open` says which of them are open.
+`--render-window` draws into an existing folder, light and dark, from made-up data; only
+the list of temperature sensors is this Mac's. `--render-hardware` takes the states
 `partial`, `whole`, `scaled`, `settling`, `report`, `report-hot` and `report-scaled`, or
 `--live`; with `--list` it draws the app list instead. `--render-fan` takes `auto`,
 `fixed`, `curve`, `missing`, `outdated`, `working`, `unknown`, `taken`, `unreadable` and
 `row`. None of these needs the helper.
+
+`scripts/make-screenshots.sh` draws the README's pictures again, all but the menu bar's.
 
 Render at the app's real point size and scale the image up: rendering
 at a large point size silently swaps SF Pro's optical variant.

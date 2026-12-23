@@ -23,10 +23,14 @@ of the battery, into the Mac itself and out to whatever is on its USB-C ports. T
 thicker the ribbon, the more watts, and the figures always add up.
 
 On its own it only reads, needs no administrator rights and changes nothing on your
-Mac. An optional [helper](#the-helper), installed with an administrator password, can
-also control the fan and limit the charge. WattDrop makes no network connections, and
-without the helper it uses less than 0.1% of one core while its panel and window are
-closed.
+Mac. An optional [helper](#2-the-helper-optional), installed with an administrator
+password, can also **control the fan** and **limit the charge**. WattDrop makes no
+network connections, and without the helper it uses less than 0.1% of one core while its
+panel and window are closed.
+
+**Contents:** [What it shows](#what-it-shows) · [The window](#the-window) ·
+[Fan](#fan) · [Charge limit](#charge-limit) · [Temperatures](#temperatures) ·
+[Your panel](#your-panel) · [Install](#install) · [Use](#use) · [Remove](#remove)
 
 ## What it shows
 
@@ -35,8 +39,6 @@ closed.
   is still holding back its data, at least who made it.
 - **The adapter**: what it delivers now, next to what it is rated for.
 - **Time**: how long to 80% and to full, and how long you would last unplugged.
-- **Temperatures**: every sensor the Mac reports, by name where the name is known.
-- **The fan's speed**, and on a MacBook Pro M5 (Mac17,2) the display's power.
 
 ![Charging, on battery, both at once, and full](docs/states.png)
 
@@ -48,101 +50,167 @@ closed.
 | 🔴 Red | drawn from the battery |
 | 🟠 Orange | external devices |
 
-### The window
+## The window
 
-**Open WattDrop**, at the bottom of the panel or in the right-click menu, opens a
-window with everything the app can show and all its settings:
+Click the drop in the menu bar, then **Open WattDrop** at the bottom of the panel.
+Everything the app can show is here, and all its settings.
 
-- **Overview**: the diagram, the hottest sensor, the fan, the charge limit and the top app.
-- **Battery**: the charge limit and battery health.
-- **Fan**: its speed, and Auto, Fixed or Curve.
-- **Temperatures**: all the sensors, grouped, with a search field.
-- **Power**: draw by app, the hardware breakdown and the thermal state.
-- **History**: the chart, with more room.
-- **Menu Bar**: what the menu-bar item shows, and the sections of the panel.
-- **General**: theme, launch at login, charge alerts and the helper.
+<picture>
+  <source media="(prefers-color-scheme: light)" srcset="docs/window-light.png">
+  <img src="docs/window-dark.png" width="760" alt="The Overview page: the power flow, the hottest sensor, the fan, the charge limit and the top app">
+</picture>
 
-### Sections of the panel
+| Page | What is in it | Needs the helper |
+| --- | --- | --- |
+| **Overview** | the power flow, the hottest sensor, the fan, the limit and the top app | no |
+| **Battery** | the charge limit, and the battery's health | to set a limit |
+| **Fan** | its speed, and Auto, Fixed or Curve | to control it |
+| **Temperatures** | every sensor, grouped, with a search field | no |
+| **Power** | draw by app, the hardware breakdown and the thermal state | for the whole CPU, the Neural Engine and system processes |
+| **History** | ten minutes, an hour or a day, and the last stretch on battery | no |
+| **Menu Bar** | what the menu-bar item shows, and the sections of the panel | no |
+| **General** | theme, launch at login, charge alerts and the helper | no |
 
-The panel ends at "left if you unplug" until you choose more. Turn sections on and put
-them in order in the Menu Bar page. They start closed. Each opens from its own bar,
-stays the way you left it, and does no work at all while closed.
+### Fan
 
-- **Draw by app**: which apps are spending the power.
-- **Power History**: ten minutes, an hour or a day, and the last stretch on battery.
-- **Hardware Power Breakdown**: GPU, the CPU used by your processes, the display where
-  its sensor is known, fan speed, and an honest remainder. What a Mac does not report is
-  named, never shown as zero.
-- **Temperatures**: the hottest sensor of each group.
-- **Fan**: its speed and the hottest CPU or GPU sensor.
-- **Battery Health**: capacity, cycles and temperature.
-- **Keeping the Mac Awake**: which programs prevent sleep. Only in the panel.
+<img src="docs/window-fan.png" width="760" alt="The Fan page with a curve of speed against temperature">
 
-![Power History, Hardware Power Breakdown, Battery Health and Keeping the Mac Awake](docs/sections.png)
+- **Auto** leaves it to macOS.
+- **Fixed** holds the speed you choose, up to the maximum.
+- **Curve** follows the hottest CPU or GPU sensor. Click the line to add a point and drag
+  it where you want. Below the first point macOS decides, and the fan can stop.
 
-<sub>Screenshots use sample data. They are from before the window: a new install shows
-none of the section bars until you turn them on.</sub>
+Whatever you choose, a safety floor rises from the slowest speed at 82 °C to full speed
+at 95 °C. The fan goes back to macOS when WattDrop quits, and within seconds if it hangs
+or crashes. WattDrop takes your setting up again the next time it opens.
 
-## The helper
+### Charge limit
 
-A small program that runs as root, for the few things macOS lets no app do. It is
-optional. Install it from the General page, which asks for an administrator password.
-The account you use has to be an administrator's. Without it, everything above still
-works and the app only reads. With it:
+<img src="docs/window-battery.png" width="760" alt="The Battery page with a limit of 80% and a range from 70%">
 
-- **Fan**: Auto leaves it to macOS, Fixed holds a speed, Curve follows the hottest CPU
-  or GPU sensor. In Fixed and Curve a safety floor rises from the slowest speed at 82 °C
-  to full speed at 95 °C, whatever you chose. The fan goes back to Apple's control when
-  WattDrop quits, and within seconds if it hangs or crashes.
-- **Charge limit**: anywhere from 20% to 100%, held by macOS itself, so it stays in
-  force while the Mac sleeps and when WattDrop is closed.
-  - **Range**, 70–80% to begin with: small dips are not topped up, and charging starts
-    again only below the lower end.
-  - **Pause when hot**: stops charging above a battery temperature you choose. Off by
-    default.
-  - **Charge to 100% Once**: the limit comes back when the battery is full or unplugged.
-  - **Recalibration**: now and then macOS charges to 100% whatever the limit. The Battery
-    page says so when the helper sees it, and a notification does too if you have allowed
-    WattDrop to send them.
-- **Power**: the whole CPU and the Neural Engine, whether heat is slowing the Mac down,
-  and system processes apart from the display and other hardware.
+A battery ages faster when it is kept full and hot. The limit is macOS's own, so it stays
+in force while the Mac sleeps and when WattDrop is closed.
+
+- **Limit charging**: anywhere from 20% to 100%.
+- **Keep the charge inside a range**, 70–80% to begin with: small dips are not topped up,
+  and charging starts again only below the lower end.
+- **Pause when the battery is hot**, above a temperature you choose. Off by default.
+- **Charge to 100% Once**: before a long day. The limit comes back when the battery is
+  full or unplugged.
+- **Recalibration**: now and then macOS charges to 100% whatever the limit. WattDrop tells
+  you when it sees that happen.
 
 A limit below the present charge makes macOS run the Mac off the battery until it gets
 there, even with the cable in. WattDrop asks before it sets one. The same happens after
 **Charge to 100% Once**, if the cable stays in when the limit comes back.
 
-> **Not yet tried on real hardware:** fan and charge control through the finished helper.
-> Only the mechanisms behind them have been tried, by hand, on one MacBook Pro M5.
+### Temperatures
 
-The helper takes orders only from an administrator at the screen, but it cannot tell
-WattDrop from another program that person runs.
-[How it works](docs/how-it-works.md#the-helper) says what that means.
+<img src="docs/window-temperatures.png" width="760" alt="The Temperatures page with the sensors in groups">
+
+Open a group to see each sensor. Apple does not say what its sensors measure: those that
+nobody has identified show only their key, such as `TVC0`.
+
+### Your panel
+
+The panel ends at "left if you unplug" until you choose more. In the **Menu Bar** page,
+turn sections on and drag them into order.
+
+<img src="docs/window-menubar.png" width="760" alt="The Menu Bar page: sections with switches, and a preview of the panel">
+
+- **Draw by app**: which apps are spending the power.
+- **Power History**: the chart, and the last stretch on battery.
+- **Hardware Power Breakdown**: CPU, GPU, the display where its sensor is known, and an
+  honest remainder. What a Mac does not report is named, never shown as zero.
+- **Temperatures**, **Fan**, **Battery Health**.
+- **Keeping the Mac Awake**: which programs prevent sleep.
+
+They start closed. Each opens from its own bar, stays the way you left it, and does no
+work at all while closed.
+
+![Draw by app, Power History, Hardware Power Breakdown with the helper installed, and the smaller sections](docs/sections.png)
+
+<sub>All pictures are drawn by the app from sample data.</sub>
 
 ## Install
 
-You need macOS 14 or later and the Xcode command line tools
-(`xcode-select --install`).
+### 1. The app
+
+You need macOS 14 or later and the Xcode command line tools. Open **Terminal**
+(Applications › Utilities) and paste these lines:
 
 ```bash
+xcode-select --install      # skip this if you have them: it says "already installed"
 git clone https://github.com/RaffaeleBiondi/WattDrop.git
 cd WattDrop
 ./build.sh install
 ```
 
-This builds the app, copies it to `~/Applications/WattDrop.app` and starts it. It
-lives in the menu bar, with a Dock icon only while its window is open.
+This builds the app on your Mac, copies it to `~/Applications/WattDrop.app` and starts it.
+Look for the **drop in the menu bar**, at the top right. No password is needed.
+[Not there?](#if-it-does-not-appear-in-the-menu-bar)
 
-To remove it, first remove the helper from the General page if you installed it: that
-gives the fan back and restores the charge limit you had before. Deleting the app alone
-leaves the helper running. Then quit WattDrop and delete the app and
-`~/Library/Application Support/WattDrop`.
+To have it start with the Mac, turn on **Launch at login** in the General page.
+
+### 2. The helper (optional)
+
+A small program that runs as administrator, for the few things macOS lets no app do:
+control the fan, limit the charge, and measure the whole CPU and the system's processes.
+Without it everything else still works, and WattDrop only reads.
+
+1. Click the **drop in the menu bar**, then **Open WattDrop**.
+2. Choose **General** in the sidebar.
+3. Under **Helper**, click **Install…**
+
+   <img src="docs/install-helper.png" width="640" alt="The General page, with the Install button next to Not installed">
+
+4. macOS asks for **your Mac's password**, the one you log in with. The window says
+   *"WattDrop wants to install its helper, a small program that runs as administrator in
+   the background"*. Type it and confirm. If the text says something else, cancel.
+5. The page now says **Installed and running**. Set the fan in **Fan** and the limit in
+   **Battery**.
+
+It asks **once**. The helper starts with the Mac from then on, without a password, and
+the charge limit survives a restart. A fan setting needs WattDrop to be open: turn on
+**Launch at login** to have it back after a restart too.
+
+**Why macOS mentions a script.** Apple's own installer window for helpers is reserved for
+apps signed with a paid developer certificate, which WattDrop does not have. So a short
+script copies the helper to `/Library/PrivilegedHelperTools`, where other fan and battery
+apps keep theirs, and tells macOS to start it. It runs that one time.
+
+**What to know before you do.** Your account has to be an administrator's. The helper takes
+orders only from an administrator at the screen, but it cannot tell WattDrop from another
+program that person runs. [How it works](docs/how-it-works.md#the-helper) says what that means.
+
+> **What has been tried**, on one MacBook Pro M5 with macOS 27.3: installing the helper,
+> holding the fan at full speed, and the fan going back to macOS on Auto, when WattDrop
+> quits and when it is killed. **Not yet, outside of automated tests:** curves and the
+> charge limit through the finished helper.
+
+### Update
+
+```bash
+cd WattDrop && git pull && ./build.sh install
+```
+
+If the helper has changed too, the General page offers **Update…** and asks for the
+password again.
+
+### Remove
+
+1. If you installed the helper, click **Remove…** in the General page first. It gives the
+   fan back and restores the charge limit you had before. Deleting the app alone leaves
+   the helper running.
+2. Quit WattDrop, then delete `~/Applications/WattDrop.app` and
+   `~/Library/Application Support/WattDrop`.
 
 ## Use
 
 - **Click** the drop to open the panel, or press **⌥⌘P** from anywhere. The bolt in it
   means the cable is in.
 - **Right-click** it for **Open WattDrop** and **Quit WattDrop**.
-- **In the window**, the Menu Bar page puts a percentage or watts next to the icon, or a
+- **In the window** (**Open WattDrop**), the Menu Bar page puts a percentage or watts next to the icon, or a
   battery with the charge level in its place. The General page has a light or dark
   **Theme**, **Launch at login** and **Charge alerts**.
 

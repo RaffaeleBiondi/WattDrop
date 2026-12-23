@@ -197,6 +197,7 @@ final class TemperatureSummaryTests: XCTestCase {
         let summary = TemperatureSummary([reading("TB1T", 30), reading("Tp00", 90), reading("Tp04", 80)])
         XCTAssertEqual(summary.groups.map(\.group), [.superCores, .battery])
         XCTAssertEqual(summary.groups[0].maximum, 90)
+        XCTAssertEqual(summary.groups[0].hottest.key, "Tp00")
         XCTAssertEqual(summary.groups[0].average, 85)
         XCTAssertEqual(summary.groups[0].count, 2)
         XCTAssertEqual(summary.groups[0].level, .warm)
