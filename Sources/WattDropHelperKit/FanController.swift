@@ -43,6 +43,11 @@ public final class FanController {
     /// between, so it only counts once the Mac is awake for good.
     static let longestFallingAsleep: TimeInterval = 60
 
+    /// How long a mode may take to read back as it was written. An M5 says so at
+    /// once; an M1 Pro went on giving the old one for up to 225 ms.
+    static let settling: TimeInterval = 0.4
+    private static let glance: TimeInterval = 0.02
+
     private enum Holder {
         case apple, us
         /// Given back, but the SMC has not confirmed it.
@@ -54,6 +59,7 @@ public final class FanController {
     private let writer: FanWriting
     private let isAwake: () -> Bool
     private let now: () -> TimeInterval
+    private let wait: (TimeInterval) -> Void
 
     private var command = FanCommand.automatic
     private var holder = Holder.apple
@@ -65,6 +71,9 @@ public final class FanController {
     private var fallingAsleep: TimeInterval?
     private var hasWoken = false
 
+    /// Fans told to be manual that have not read so yet. What they read may be
+    /// old, so seeing Apple's mode there does not mean that they are Apple's.
+    private var unconfirmed: Set<Int> = []
     /// The last target written to each fan, in the order of `fans`.
     private var written: [Double] = []
     private var lastPass: TimeInterval = 0
@@ -81,12 +90,14 @@ public final class FanController {
     /// display off. `now` has to be a clock that never goes back.
     public init(fans: [Fan], sensors: FanSensing, writer: FanWriting,
                 isAwake: @escaping () -> Bool = { true },
-                now: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }) {
+                now: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
+                wait: @escaping (TimeInterval) -> Void = { Thread.sleep(forTimeInterval: $0) }) {
         self.fans = fans
         self.sensors = sensors
         self.writer = writer
         self.isAwake = isAwake
         self.now = now
+        self.wait = wait
     }
 
     public var needsTicking: Bool { command != .automatic || holder == .returning }
@@ -189,9 +200,9 @@ public final class FanController {
         }
         blindPasses = 0
 
-        guard modes.allSatisfy({ $0 == (holder == .us ? 1 : 0) }) else {
+        guard modes.allSatisfy({ holder == .us ? $0 == FanMode.manual : FanMode.isApples($0) }) else {
             // Of several fans, the ones still in our mode are ours to return.
-            return lose(returning: holder == .us && modes.contains(1))
+            return lose(returning: holder == .us && modes.contains(FanMode.manual))
         }
         feel(hottest, at: time)
 
@@ -251,13 +262,15 @@ public final class FanController {
         for (fan, start) in zip(fans, starts) {
             // The mode comes first: in it, the fan keeps Apple's last target
             // until the next line replaces it.
+            unconfirmed.insert(fan.index)
             guard writer.setManual(true, fan: fan.index),
                   writer.setTarget(start, fan: fan.index),
-                  sensors.mode(fan: fan.index) == 1
+                  settles({ sensors.mode(fan: fan.index) == FanMode.manual })
             else {
                 fail()
                 return false
             }
+            unconfirmed.remove(fan.index)
         }
         return true
     }
@@ -320,18 +333,36 @@ public final class FanController {
     private func giveBack() -> Bool {
         holder = .returning
         written = []
+        if !unconfirmed.isEmpty {
+            // Whatever they read, and with time for both writes to show.
+            for fan in unconfirmed { _ = writer.setManual(false, fan: fan) }
+            wait(Self.settling)
+            unconfirmed = []
+        }
         for _ in 0..<Self.patience {
-            for fan in fans where sensors.mode(fan: fan.index) != 0 {
+            for fan in fans where !FanMode.isApples(sensors.mode(fan: fan.index)) {
                 _ = writer.setManual(false, fan: fan.index)
             }
-            if fans.allSatisfy({ sensors.mode(fan: $0.index) == 0 }) {
+            if settles({ fans.allSatisfy { FanMode.isApples(sensors.mode(fan: $0.index)) } }) {
                 holder = .apple
                 return true
             }
         }
-        for fan in fans where sensors.mode(fan: fan.index) != 0 && sensors.target(fan: fan.index) != fan.limits.maximum {
+        for fan in fans where !FanMode.isApples(sensors.mode(fan: fan.index))
+            && sensors.target(fan: fan.index) != fan.limits.maximum {
             _ = writer.setTarget(fan.limits.maximum, fan: fan.index)
         }
         return false
+    }
+
+    /// Looks until it is so, or until it should have been.
+    private func settles(_ isSo: () -> Bool) -> Bool {
+        var waited: TimeInterval = 0
+        while !isSo() {
+            guard waited < Self.settling else { return false }
+            wait(Self.glance)
+            waited += Self.glance
+        }
+        return true
     }
 }

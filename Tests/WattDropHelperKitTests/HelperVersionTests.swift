@@ -7,11 +7,11 @@ import XCTest
 final class HelperVersionTests: XCTestCase {
     /// After a change to these files: raise `HelperContract.version`, unless only
     /// words changed, and put here what the failure prints.
-    private static let recorded = "version 3: 99527b275da6c6af"
+    private static let recorded = "version 4: cd0866dfff0e556b"
 
     private static let sources = [
         "WattDropHelper", "WattDropHelperKit", "PowerUIShim", "WattDropKit/HelperProtocol.swift",
-        "WattDropKit/FanCurve.swift", "WattDropKit/TemperatureCatalog.swift", "WattDropKit/SMCReader.swift",
+        "WattDropKit/FanCurve.swift", "WattDropKit/FanMode.swift", "WattDropKit/TemperatureCatalog.swift", "WattDropKit/SMCReader.swift",
     ]
 
     func testTheVersionGoesWithTheCode() throws {

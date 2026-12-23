@@ -19,6 +19,18 @@ final class FakeFans: FanSensing, FanWriting {
     var refusesTargets = false
     /// Accepts mode changes without making them.
     var ignoresModes = false
+    /// What the mode reads once the fan is given back.
+    var applesMode = 0
+    /// How long a new mode takes to be read, and the ones on their way.
+    var lag: TimeInterval = 0
+    private var waited: TimeInterval = 0
+    private var coming: [(at: TimeInterval, fan: Int, mode: Int)] = []
+
+    func wait(_ time: TimeInterval) {
+        waited += time
+        for change in coming where change.at <= waited { modes[change.fan] = change.mode }
+        coming.removeAll { $0.at <= waited }
+    }
 
     init(fans: Int = 1, rpm: Double = 3000) {
         modes = Array(repeating: 0, count: fans)
@@ -34,7 +46,9 @@ final class FakeFans: FanSensing, FanWriting {
     func setManual(_ manual: Bool, fan: Int) -> Bool {
         writes.append(.mode(fan, manual))
         guard !refusesModes else { return false }
-        if !ignoresModes { modes[fan] = manual ? 1 : 0 }
+        guard !ignoresModes else { return true }
+        coming.append((waited + lag, fan, manual ? 1 : applesMode))
+        if lag == 0 { wait(0) }
         return true
     }
 
@@ -58,7 +72,7 @@ final class FanControllerTests: XCTestCase {
     private func make(_ mac: FakeFans, limits: [FanLimits]? = nil) -> FanController {
         let all = limits ?? Array(repeating: self.limits, count: mac.modes.count)
         return FanController(fans: all.enumerated().map { Fan(index: $0.offset, limits: $0.element) },
-                             sensors: mac, writer: mac, now: { mac.clock })
+                             sensors: mac, writer: mac, now: { mac.clock }, wait: mac.wait)
     }
 
     /// Ticks as the helper would, with the app renewing the command.
@@ -485,7 +499,7 @@ final class FanControllerTests: XCTestCase {
         func has(_ key: String) -> Bool? { unknown.contains(key) ? nil : values[key] != nil }
         func describe(_ key: String) -> (type: String, size: Int, bytes: [UInt8])? {
             guard double(key) != nil else { return nil }
-            return key.hasSuffix("md") ? ("ui8 ", 1, [0]) : ("flt ", 4, [0, 0, 0, 0])
+            return key.lowercased().hasSuffix("md") ? ("ui8 ", 1, [0]) : ("flt ", 4, [0, 0, 0, 0])
         }
     }
 
@@ -500,6 +514,87 @@ final class FanControllerTests: XCTestCase {
         other.values["F0md"] = nil
         XCTAssertEqual(SMCFanSensors.fans(other), [], "a Mac with other keys")
         XCTAssertEqual(SMCFanSensors.fans(FakeKeys(values: [:])), [], "a Mac without a fan")
+    }
+
+    /// The values of an M1 Pro (MacBookPro18,1) with its fans at rest.
+    func testFansWithACapitalizedModeKeyAreFound() {
+        let mac = FakeKeys(values: ["FNum": 2, "F0Md": 3, "F0Tg": 0, "F0Mn": 1499, "F0Mx": 4296,
+                                    "F1Md": 3, "F1Tg": 0, "F1Mn": 1499, "F1Mx": 4744])
+        XCTAssertEqual(SMCFanSensors.fans(mac), [
+            Fan(index: 0, limits: FanLimits(minimum: 1499, maximum: 4296)!, modeKey: .capitalized),
+            Fan(index: 1, limits: FanLimits(minimum: 1499, maximum: 4744)!, modeKey: .capitalized),
+        ])
+        for key in ["F0Md", "F1Md"] {
+            var silent = mac
+            silent.unknown = [key]
+            XCTAssertNil(SMCFanSensors.fans(silent), key)
+        }
+    }
+
+    // MARK: Apple's other mode
+
+    func testFansAtRestInModeThreeCanBeTakenAndGivenBack() throws {
+        let mac = FakeFans(fans: 2, rpm: 0)
+        mac.modes = [3, 3]
+        mac.applesMode = 3
+        let fan = make(mac)
+        fan.start()
+        XCTAssertTrue(mac.writes.isEmpty, "they are Apple's already")
+
+        let status = try fan.apply(.fixed(rpm: 4000))
+        XCTAssertEqual(status.command, .fixed(rpm: 4000))
+        XCTAssertNil(status.note)
+        XCTAssertEqual(mac.modes, [1, 1])
+        XCTAssertEqual(mac.targets, [4000, 4000])
+
+        XCTAssertNil(try fan.apply(.automatic).note)
+        XCTAssertEqual(mac.modes, [3, 3])
+        XCTAssertFalse(fan.needsTicking)
+    }
+
+    func testMacOSTakingTheFanBackInModeThreeIsNotFought() throws {
+        let mac = FakeFans(), fan = make(mac)
+        _ = try fan.apply(.fixed(rpm: 4000))
+        mac.modes = [3]
+        mac.writes = []
+        fan.tick()
+        XCTAssertEqual(try fan.status().note, .takenByAnotherProgram)
+        XCTAssertTrue(mac.writes.isEmpty)
+    }
+
+    /// An M1 Pro goes on giving the old mode for up to 225 ms.
+    func testAModeThatIsSlowToShowIsWaitedFor() throws {
+        let mac = FakeFans(fans: 2)
+        mac.lag = 0.225
+        let fan = make(mac)
+        XCTAssertNil(try fan.apply(.fixed(rpm: 4000)).note)
+        XCTAssertEqual(mac.modes, [1, 1])
+        XCTAssertEqual(mac.targets, [4000, 4000])
+
+        XCTAssertNil(try fan.apply(.automatic).note)
+        XCTAssertEqual(mac.modes, [0, 0])
+        XCTAssertFalse(fan.needsTicking)
+    }
+
+    /// Reading Apple's mode just after asking for ours proves nothing.
+    func testAFanThatMayStillTurnManualIsGivenBackAnyway() throws {
+        for lag in [0.225, 0.6] {
+            let mac = FakeFans()
+            mac.lag = lag
+            mac.refusesTargets = lag < FanController.settling
+            let fan = make(mac)
+            XCTAssertEqual(try fan.apply(.fixed(rpm: 4000)).note, .writeFailed)
+            XCTAssertEqual(mac.writes.last, .mode(0, false))
+            mac.wait(5)
+            XCTAssertEqual(mac.modes, [0], "\(lag)")
+        }
+    }
+
+    func testAModeNobodyKnowsIsNotTaken() throws {
+        let mac = FakeFans(), fan = make(mac)
+        mac.modes = [2]
+        XCTAssertEqual(try fan.apply(.fixed(rpm: 4000)).note, .takenByAnotherProgram)
+        XCTAssertTrue(mac.writes.isEmpty)
     }
 
     // MARK: how many fans

@@ -196,6 +196,10 @@ program that person runs. [How it works](docs/how-it-works.md#the-helper) says w
 > holding the fan at full speed, and the fan going back to macOS on Auto, when WattDrop
 > quits and when it is killed. **Not yet, outside of automated tests:** curves and the
 > charge limit through the finished helper.
+>
+> On a MacBook Pro M1 Pro (two fans) with macOS 27.0: installing the helper, holding both
+> fans at a fixed speed, and both going back to macOS on Auto, when WattDrop quits and when
+> its hold runs out.
 
 ### Update
 
@@ -264,9 +268,10 @@ says whether the hotkey registered.
 
 - **Apple silicon** gives live readings. Intel Macs fall back to figures that
   refresh about once a minute.
-- **Tested on** one MacBook Pro M5 (Mac17,2) with macOS 27.3, and an iPhone. Other Macs
-  are untested. Hubs, drives, displays and chargers on a USB-C port are handled but not
-  yet tried on hardware.
+- **Tested on** one MacBook Pro M5 (Mac17,2) with macOS 27.3, and an iPhone. The fans
+  also on a MacBook Pro M1 Pro (MacBookPro18,1) with macOS 27.0. Other Macs are
+  untested. Hubs, drives, displays and chargers on a USB-C port are handled but not yet
+  tried on hardware.
 - **Power is measured per port**, so a hub is one branch, whatever is behind it.
 - **Your data stays on your Mac.** The history is a single file, readable only by
   you, and nothing in it is older than 24 hours.

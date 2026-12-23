@@ -42,7 +42,7 @@ func findFanController() -> FanController? {
         }
         if let fans = SMCFanSensors.fans(reader), let writer = SMCWriter(fans: fans) {
             fansLock.withLock { fansFound = fans }
-            return FanController(fans: fans, sensors: SMCFanSensors(reader: reader), writer: writer,
+            return FanController(fans: fans, sensors: SMCFanSensors(reader: reader, fans: fans), writer: writer,
                                  isAwake: MacPower.isFullyAwake)
         }
     }

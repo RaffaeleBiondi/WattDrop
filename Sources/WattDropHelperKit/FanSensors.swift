@@ -8,7 +8,7 @@ public protocol FanSensing: AnyObject {
     func hottest() -> Double?
     func rpm(fan: Int) -> Double?
     func target(fan: Int) -> Double?
-    /// 0 is Apple's control, 1 is manual.
+    /// See `FanMode`.
     func mode(fan: Int) -> Int?
 }
 
@@ -76,9 +76,12 @@ public final class SMCFanSensors: FanSensing {
     private let reader: SMCReader
     private var chipKeys: [(key: String, part: ChipTemperature.Part)] = []
     private var chip = ChipTemperature()
+    private let modeKeys: [Int: String]
 
-    public init(reader: SMCReader) {
+    public init(reader: SMCReader, fans: [Fan]) {
         self.reader = reader
+        modeKeys = Dictionary(fans.map { ($0.index, $0.modeKey.name(fan: $0.index)) },
+                              uniquingKeysWith: { first, _ in first })
     }
 
     public func hottest() -> Double? {
@@ -97,7 +100,7 @@ public final class SMCFanSensors: FanSensing {
 
     public func rpm(fan: Int) -> Double? { value("F\(fan)Ac") }
     public func target(fan: Int) -> Double? { value("F\(fan)Tg") }
-    public func mode(fan: Int) -> Int? { value("F\(fan)md").map { Int($0) } }
+    public func mode(fan: Int) -> Int? { modeKeys[fan].flatMap(value).map { Int($0) } }
 
     /// The machine has no SMC at all, which is different from one that does not
     /// answer.
@@ -126,7 +129,14 @@ public final class SMCFanSensors: FanSensing {
         guard let count = reader.double("FNum"), count.isFinite, count >= 0 else { return nil }
         var fans: [Fan] = []
         for index in 0..<min(10, Int(count)) {
-            let keys = ["md", "Tg", "Mn", "Mx"].map { "F\(index)" + $0 }
+            // Unanswered is not absent, so the other spelling settles nothing then.
+            var modeKey: FanModeKey?
+            for key in FanModeKey.allCases {
+                guard let isThere = reader.has(key.name(fan: index)) else { return nil }
+                if isThere { modeKey = key; break }
+            }
+            guard let modeKey else { continue }
+            let keys = [modeKey.name(fan: index)] + ["Tg", "Mn", "Mx"].map { "F\(index)" + $0 }
             let present = keys.map(reader.has)
             if present.contains(false) { continue }
             guard !present.contains(nil),
@@ -135,7 +145,7 @@ public final class SMCFanSensors: FanSensing {
             else { return nil }
             guard mode.type == "ui8 ", mode.size == 1, target.type == "flt ", target.size == 4,
                   let limits = FanLimits(minimum: low, maximum: high) else { continue }
-            fans.append(Fan(index: index, limits: limits))
+            fans.append(Fan(index: index, limits: limits, modeKey: modeKey))
         }
         return fans
     }

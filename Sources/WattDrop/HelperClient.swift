@@ -74,7 +74,9 @@ final class HelperClient: HelperConnection {
         init?(charge: ChargeStatus?) {
             let smc = SMCReader()
             let fans = Int(smc?.double("FNum") ?? 0)
-            isFanHeld = (0..<max(0, min(fans, 10))).contains { smc?.double("F\($0)md") == 1 }
+            isFanHeld = (0..<max(0, min(fans, 10))).contains { fan in
+                FanModeKey.allCases.contains { smc?.double($0.name(fan: fan)) == Double(FanMode.manual) }
+            }
             // With another program's limit in force there was nothing to undo.
             original = charge?.hasYielded == true ? nil : charge?.originalLimit
             if !isFanHeld, original == nil, charge != nil { return nil }

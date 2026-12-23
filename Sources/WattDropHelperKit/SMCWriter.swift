@@ -6,10 +6,13 @@ public struct Fan: Equatable, Sendable {
     /// The digit in its SMC keys.
     public let index: Int
     public let limits: FanLimits
+    /// How this Mac spells the key for the mode.
+    public let modeKey: FanModeKey
 
-    public init(index: Int, limits: FanLimits) {
+    public init(index: Int, limits: FanLimits, modeKey: FanModeKey = .lowercase) {
         self.index = index
         self.limits = limits
+        self.modeKey = modeKey
     }
 }
 
@@ -23,23 +26,23 @@ public protocol FanWriting: AnyObject {
 
 /// The only code in WattDrop that writes to the SMC.
 ///
-/// It can write two keys per fan, `F<n>md` and `F<n>Tg`, for the fans it was
-/// made with, and speeds within their limits. The keys are spelled here and
-/// nowhere else; nothing outside this file can name one.
+/// It can write two keys per fan, the mode (`F<n>md` or `F<n>Md`, whichever the
+/// fan has) and `F<n>Tg`, for the fans it was made with, and speeds within their
+/// limits. Nothing outside this file can name another.
 public final class SMCWriter: FanWriting {
     private enum Key {
         case mode, target
 
-        func code(fan: Int) -> UInt32 {
+        func code(_ fan: Fan) -> UInt32 {
             switch self {
-            case .mode: return SMCMessage.code("F\(fan)md")
-            case .target: return SMCMessage.code("F\(fan)Tg")
+            case .mode: return SMCMessage.code(fan.modeKey.name(fan: fan.index))
+            case .target: return SMCMessage.code("F\(fan.index)Tg")
             }
         }
     }
 
     private let port: SMCExchanging
-    private let limits: [Int: FanLimits]
+    private let fans: [Int: Fan]
 
     /// Nil if the SMC cannot be opened.
     public convenience init?(fans: [Fan]) {
@@ -50,26 +53,26 @@ public final class SMCWriter: FanWriting {
     init(fans: [Fan], port: SMCExchanging) {
         self.port = port
         // Keys have room for one digit.
-        limits = Dictionary(fans.filter { (0...9).contains($0.index) }.map { ($0.index, $0.limits) },
-                            uniquingKeysWith: { first, _ in first })
+        self.fans = Dictionary(fans.filter { (0...9).contains($0.index) }.map { ($0.index, $0) },
+                               uniquingKeysWith: { first, _ in first })
     }
 
     public func setManual(_ manual: Bool, fan: Int) -> Bool {
-        write(.mode, fan: fan, bytes: [manual ? 1 : 0])
+        write(.mode, fan: fan, bytes: [UInt8(manual ? FanMode.manual : FanMode.automatic)])
     }
 
     /// Refuses a speed outside the fan's limits rather than correcting it: by
     /// this point one can only be a mistake.
     public func setTarget(_ rpm: Double, fan: Int) -> Bool {
-        guard rpm.isFinite, let limits = limits[fan], limits.clamp(rpm) == rpm else { return false }
+        guard rpm.isFinite, let limits = fans[fan]?.limits, limits.clamp(rpm) == rpm else { return false }
         let bits = Float(rpm).bitPattern
         return write(.target, fan: fan, bytes: [0, 8, 16, 24].map { UInt8((bits >> UInt32($0)) & 0xFF) })
     }
 
     private func write(_ key: Key, fan: Int, bytes: [UInt8]) -> Bool {
-        guard limits[fan] != nil else { return false }
+        guard let fan = fans[fan] else { return false }
         var message = SMCMessage()
-        message.key = key.code(fan: fan)
+        message.key = key.code(fan)
         message.keyInfo.dataSize = UInt32(bytes.count)
         message.data8 = SMCMessage.writeBytes
         withUnsafeMutableBytes(of: &message.bytes) { $0.copyBytes(from: bytes) }

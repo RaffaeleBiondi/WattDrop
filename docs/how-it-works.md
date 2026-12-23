@@ -200,7 +200,11 @@ mechanisms for the fan and the charge limit were tried by hand. With the finishe
 the fan was held at full speed and went back to Apple's control on Auto, when the app quit
 (within a second) and when it was killed (after the 10 seconds of the lease). Curves, sleep
 and the charge limit through the finished helper have only been tried in tests with
-stand-ins. Other Macs are untested.
+stand-ins.
+
+On a MacBook Pro M1 Pro (MacBookPro18,1) with macOS 27.0, the finished helper held both
+fans at a fixed speed, and they went back to Apple's control on Auto, when the app quit and
+when the lease ran out. Other Macs are untested.
 
 ### How it is installed
 
@@ -274,7 +278,16 @@ While it holds the fan, the helper looks every 2 seconds:
   give the fan back. One that hangs is noticed within half a minute and ends itself. If
   the Mac's controller does not answer the new one, it keeps asking.
 
-A Mac whose fans use other keys than an M5's counts as having none that can be controlled.
+Macs differ in how they report a fan's mode, and the helper goes by what it finds:
+
+- The key is `F0md` on an M5 and `F0Md` on an M1 Pro.
+- Apple's control reads 0, or 3 on an M1 Pro with its fans at rest. Any other mode that is
+  not the helper's own counts as another program's.
+- An M1 Pro goes on giving the old mode for up to 225 ms after a new one was written. The
+  helper waits up to 0.4 seconds for it, and gives back a fan that never confirmed being
+  taken, whatever it reads.
+
+A Mac whose fans have neither key counts as having none that can be controlled.
 
 ### The charge limit
 

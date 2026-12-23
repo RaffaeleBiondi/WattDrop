@@ -46,6 +46,17 @@ final class FanWriterTests: XCTestCase {
         XCTAssertEqual(smc.sent.map(bytes), [[1, 0, 0, 0], [0, 0, 0, 0]])
     }
 
+    /// An M1 Pro spells it with a capital.
+    func testModeGoesToTheKeyTheFanHas() {
+        let limits = FanLimits(minimum: 1499, maximum: 4296)!
+        let writer = SMCWriter(fans: [Fan(index: 0, limits: limits, modeKey: .capitalized),
+                                      Fan(index: 1, limits: limits, modeKey: .capitalized)], port: smc)
+        XCTAssertTrue(writer.setManual(true, fan: 0))
+        XCTAssertTrue(writer.setManual(false, fan: 1))
+        XCTAssertEqual(smc.sent.map { SMCMessage.name($0.key) }, ["F0Md", "F1Md"])
+        XCTAssertEqual(smc.sent.map(bytes), [[1, 0, 0, 0], [0, 0, 0, 0]])
+    }
+
     /// 6550 as this Mac's SMC gives it: 00 b0 cc 45.
     func testTargetIsALittleEndianFloat() {
         XCTAssertTrue(writer.setTarget(6550, fan: 0))
