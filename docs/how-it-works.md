@@ -203,9 +203,10 @@ the fan was held at full speed and went back to Apple's control on Auto, when th
 (within a second) and when it was killed (after the 10 seconds of the lease). On a curve it
 followed the temperature up and down. A limit of 75% made the Mac run off its battery with
 the cable in, macOS's own 80% came back afterwards, and charging to 100% once ended at the
-unplugging. The limit stayed through the helper's removal. Sleep with the fan held, a
-restart of the Mac, the range over days, the pause for heat and the notice of a
-recalibration have only been tried in tests with stand-ins.
+unplugging. The limit stayed through the helper's removal. Sent to sleep with the fan held,
+the Mac was heard to slow it down; that sleep was called off within seconds, so taking the
+fan again after a full one has only been tried in tests with stand-ins. So have a restart
+of the Mac, the range over days, the pause for heat and the notice of a recalibration.
 
 On a MacBook Pro M1 Pro (MacBookPro18,1) with macOS 27.0, the finished helper held both
 fans at a fixed speed, and they went back to Apple's control on Auto, when the app quit and

@@ -194,9 +194,10 @@ program that person runs. [How it works](docs/how-it-works.md#the-helper) says w
 
 > **What has been tried**, on one MacBook Pro M5 with macOS 27.3: installing, updating and
 > removing the helper; the fan at full speed and on a curve, and going back to macOS on
-> Auto, when WattDrop quits and when it is killed; a lower charge limit, going back to
-> macOS's own, and charging to 100% once. **Not yet, outside of automated tests:** sleep
-> with the fan held, a restart of the Mac, and the pause when the battery is hot.
+> Auto, when WattDrop quits, when it is killed and when the Mac is sent to sleep; a lower
+> charge limit, going back to macOS's own, and charging to 100% once. **Not yet, outside of
+> automated tests:** taking the fan again after a full sleep, a restart of the Mac, and the
+> pause when the battery is hot.
 >
 > On a MacBook Pro M1 Pro (two fans) with macOS 27.0: installing the helper, holding both
 > fans at a fixed speed, and both going back to macOS on Auto, when WattDrop quits and when
