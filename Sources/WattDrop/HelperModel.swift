@@ -72,6 +72,7 @@ final class HelperModel: ObservableObject {
     }
 
     func uninstall() async {
+        let settings = charge?.settings
         release()
         state = .working
         problem = nil
@@ -80,6 +81,9 @@ final class HelperModel: ObservableObject {
         charge = nil
         power = nil
         await check()
+        // The helper undoes its limit before the password is asked for, so a
+        // cancelled removal has to put it back.
+        if isReady, let settings { await refresh { self.charge = try await self.connection.setCharge(settings) } }
     }
 
     // MARK: fan
@@ -87,12 +91,12 @@ final class HelperModel: ObservableObject {
     func setFan(_ command: FanCommand) async {
         guard isReady else { return }
         if command == .automatic { release() } else { hold(command) }
-        await attempt { self.fan = try await self.connection.setFan(command) }
+        await act { self.fan = try await self.connection.setFan(command) }
     }
 
     func refreshFan() async {
         guard isReady else { return }
-        await attempt { self.fan = try await self.connection.fanStatus() }
+        await refresh { self.fan = try await self.connection.fanStatus() }
     }
 
     private func hold(_ command: FanCommand) {
@@ -129,17 +133,17 @@ final class HelperModel: ObservableObject {
 
     func setCharge(_ settings: ChargeSettings) async {
         guard isReady else { return }
-        await attempt { self.charge = try await self.connection.setCharge(settings) }
+        await act { self.charge = try await self.connection.setCharge(settings) }
     }
 
     func chargeToFullOnce(_ on: Bool) async {
         guard isReady else { return }
-        await attempt { self.charge = try await self.connection.chargeToFullOnce(on) }
+        await act { self.charge = try await self.connection.chargeToFullOnce(on) }
     }
 
     func refreshCharge() async {
         guard isReady else { return }
-        await attempt { self.charge = try await self.connection.chargeStatus() }
+        await refresh { self.charge = try await self.connection.chargeStatus() }
     }
 
     // MARK: power
@@ -147,17 +151,20 @@ final class HelperModel: ObservableObject {
     /// Only while something shows it: the helper measures nothing otherwise.
     func refreshPower() async {
         guard isReady else { return }
-        await attempt { self.power = try await self.connection.powerReport() }
+        await refresh { self.power = try await self.connection.powerReport() }
     }
 
     func forgetPower() { power = nil }
 
-    private func attempt(_ work: @escaping () async throws -> Void) async {
-        do {
-            try await work()
-            problem = nil
-        } catch {
-            problem = error.localizedDescription
-        }
+    /// Something the user asked for: starts with a clean slate.
+    private func act(_ work: () async throws -> Void) async {
+        problem = nil
+        await refresh(work)
+    }
+
+    /// Something done in the background. Its success does not wipe out a
+    /// message the user may not have read yet.
+    private func refresh(_ work: () async throws -> Void) async {
+        do { try await work() } catch { problem = error.localizedDescription }
     }
 }
