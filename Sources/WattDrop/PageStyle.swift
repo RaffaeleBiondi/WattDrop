@@ -148,6 +148,7 @@ struct HelperNeededRow: View {
         switch helper.state {
         case .missing: row("\(task) needs the helper", button: "Install\u{2026}")
         case .outdated: row("\(task) needs the helper updated", button: "Update\u{2026}")
+        case .silent: row("\(task) needs the helper, which does not answer", button: "Install Again\u{2026}")
         case .working:
             PageCard { PageRow(title: "Waiting for macOS\u{2026}") { ProgressView().controlSize(.small) } }
         // Not worth a line that would be gone in a moment.

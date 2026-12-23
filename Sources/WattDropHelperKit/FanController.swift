@@ -6,7 +6,7 @@ public enum FanError: LocalizedError, Equatable {
 
     public var errorDescription: String? {
         switch self {
-        case .noFan: return "This Mac has no fan that WattDrop can control."
+        case .noFan: return HelperContract.noFan
         case .unreadable: return "The fan's speed could not be read."
         case .noSleepNotice: return "macOS does not say when the Mac goes to sleep, so the fan is left to it."
         }

@@ -53,6 +53,9 @@ public struct HelperInstallation {
     /// The app belongs to the user, so any program of theirs could swap the file
     /// inside it while the password window is open. What is compared with
     /// `sha256` is therefore root's own copy, which nobody can touch any more.
+    ///
+    /// A helper that launchd does not start is taken away again: the app would
+    /// not know of it, and it could start with the Mac some other day.
     public func installScript(from source: String, sha256: String) throws -> String {
         """
         set -eu
@@ -86,7 +89,10 @@ public struct HelperInstallation {
         mv -f -- "$new_tool" "$tool"
         mv -f -- "$new_plist" "$plist"
         \(launch) enable \(service)
-        \(launch) bootstrap system "$plist" || { sleep 1; \(launch) bootstrap system "$plist"; }
+        \(launch) bootstrap system "$plist" || {
+            sleep 1
+            \(launch) bootstrap system "$plist" || { rm -f -- "$tool" "$plist"; exit 1; }
+        }
 
         """
     }

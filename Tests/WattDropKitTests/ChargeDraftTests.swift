@@ -77,6 +77,23 @@ final class ChargeDraftTests: XCTestCase {
         XCTAssertEqual(ChargeWords.title(none, isCharging: false), "No limit")
     }
 
+    func testTheHeatPauseAloneKeepsMacOSsOwnLimit() {
+        var draft = ChargeDraft(nil)
+        draft.pausesForHeat = true
+        XCTAssertEqual(draft.settings(over: 80), ChargeSettings(limit: 80, heatLimit: 35))
+        XCTAssertEqual(draft.settings(over: nil).limit, 100)
+        draft.isLimited = true
+        XCTAssertEqual(draft.settings(over: 90).limit, 80, "a limit chosen here counts")
+    }
+
+    /// Another program raised the limit, so even an unchanged one drains.
+    func testMovingOnlyTheLowerEndCanDrainToo() {
+        let draft = ChargeDraft(ChargeSettings(limit: 80, resumeBelow: 65))
+        XCTAssertTrue(draft.startsDraining(from: 95, registered: 100))
+        XCTAssertFalse(draft.startsDraining(from: 95, registered: 80))
+        XCTAssertFalse(draft.startsDraining(from: 79, registered: 79))
+    }
+
     func testOffersToSetTheLimitAgainOnlyWhenItWasReplaced() {
         func isReplaced(_ registered: Int?, _ problem: String?) -> Bool {
             ChargeWords.isReplaced(ChargeStatus(settings: ChargeDefaults.standard, activity: .atLimit,

@@ -89,7 +89,7 @@ public final class TemperatureSampler: @unchecked Sendable {
 
     private func read() -> [TemperatureReading] {
         guard let source else { return [] }
-        if keys == nil { keys = source.keys().map(catalog.sorted) }
+        if keys == nil { keys = source.keys().map { catalog.sorted($0.filter(catalog.isTemperature)) } }
         guard let keys else { return [] }
         round += 1
         return keys.compactMap { key in

@@ -64,7 +64,7 @@ int wd_charge_limit_write(int percent) {
     // A preference can always be written. Without a limit to read back there is
     // no telling whether anything still listens to it.
     int present = wd_charge_limit_read();
-    if (present < 0) return present;
+    if (present < 0) return present == WD_LIMIT_NO_ANSWER ? WD_LIMIT_NOT_ASKED : present;
     @autoreleasepool {
         @try {
             NSDictionary *values = @{ @"MCLFeatureState" : @1, @"mclLimitValue" : @(percent) };

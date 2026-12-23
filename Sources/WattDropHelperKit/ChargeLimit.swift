@@ -4,12 +4,12 @@ import WattDropKit
 
 /// What can go wrong with a charge request, in words for the page.
 public enum ChargeError: LocalizedError, Equatable {
-    case unavailable, noAnswer, busy, notRoot, notSaved, noBattery, noCable, noRecord
+    case unavailable, noAnswer, silent, busy, notRoot, notSaved, noBattery, noCable, noRecord
 
     public var errorDescription: String? {
         switch self {
         case .unavailable: return "A charge limit is not available on this macOS."
-        case .noAnswer: return "macOS does not report its charge limit."
+        case .noAnswer, .silent: return "macOS does not report its charge limit."
         case .busy: return "macOS has not answered about its charge limit yet."
         case .notRoot: return "Only the helper can change the charge limit."
         case .notSaved: return "macOS did not store the charge limit."
@@ -50,7 +50,9 @@ public final class SystemChargeLimit: ChargeLimitSetting, @unchecked Sendable {
 
     public func write(_ percent: Int) throws {
         guard ChargeSettings.limits.contains(percent) else { throw ChargeError.notSaved }
-        _ = try check(ask { wd_charge_limit_write(Int32(percent)) })
+        let code = try ask { wd_charge_limit_write(Int32(percent)) }
+        if code == Int32(WD_LIMIT_NOT_ASKED) { throw ChargeError.silent }
+        _ = try check(code)
     }
 
     private final class Answer: @unchecked Sendable { var code: Int32 = 0 }

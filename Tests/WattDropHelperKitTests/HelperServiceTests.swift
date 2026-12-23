@@ -9,7 +9,7 @@ final class HelperServiceTests: XCTestCase {
         var applied: [ChargeSettings] = []
         var delay: TimeInterval = 0
         var restores = true
-        var slept = 0, woke = 0
+        var slept = 0, woke = 0, ended = 0
 
         func apply(_ s: ChargeSettings) throws -> ChargeStatus {
             Thread.sleep(forTimeInterval: delay)
@@ -20,6 +20,7 @@ final class HelperServiceTests: XCTestCase {
         func status() -> ChargeStatus { ChargeStatus(settings: applied.last, activity: .atLimit) }
         func willSleep() { slept += 1 }
         func didWake() { woke += 1 }
+        func willEnd() { ended += 1 }
         func restoreOriginal() -> Bool { restores }
     }
 
@@ -264,6 +265,7 @@ final class HelperServiceTests: XCTestCase {
         start()
         _ = try await setFan(.fixed(rpm: 4000))
         XCTAssertTrue(service.shutDown())
+        XCTAssertEqual(charge.ended, 1)
         XCTAssertEqual(mac.modes, [0])
         XCTAssertGreaterThan(power.stopped, 0)
         _ = try await setFan(.fixed(rpm: 4000))

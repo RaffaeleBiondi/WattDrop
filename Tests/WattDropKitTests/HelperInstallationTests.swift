@@ -175,4 +175,16 @@ final class HelperInstallationTests: XCTestCase {
         XCTAssertNotNil(HelperInstallation.failure(from: "0:91: execution error: cp: no such file (1)\n"))
         XCTAssertNotNil(HelperInstallation.failure(from: ""))
     }
+
+    /// Otherwise it would start with the Mac some day, without the app knowing.
+    func testAHelperThatDoesNotStartIsTakenAwayAgain() throws {
+        let launchctl = folder.appendingPathComponent("launchctl")
+        try "#!/bin/sh\n[ \"$1\" = enable ]\n".write(to: launchctl, atomically: false, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: launchctl.path)
+        let source = folder.appendingPathComponent("WattDropHelper")
+        try "x".write(to: source, atomically: true, encoding: .utf8)
+        XCTAssertNotEqual(try sh(["-c", installation.installScript(from: source.path, sha256: sha256("x"))]), 0)
+        XCTAssertEqual(try contents("tools"), [])
+        XCTAssertEqual(try contents("daemons"), [])
+    }
 }

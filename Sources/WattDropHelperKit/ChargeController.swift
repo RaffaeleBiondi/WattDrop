@@ -18,6 +18,11 @@ public final class ChargeController: @unchecked Sendable {
     /// Celsius below the heat limit at which charging resumes, and the shortest pause.
     static let coolingMargin = 2.0
     static let shortestPause: TimeInterval = 300
+    /// Between two attempts at a limit that macOS did not take.
+    static let retryInterval: TimeInterval = 300
+    /// The lowest limit macOS offers. A lower one found in force was left there
+    /// by a program such as this one, and is nothing to go back to.
+    static let lowestOwn = 80
     /// Percent above the limit that cannot be drift any more.
     static let clearRise = 2
     /// Shortest time between two searches of the log.
@@ -56,7 +61,13 @@ public final class ChargeController: @unchecked Sendable {
     /// A limit that could not be set.
     private var trouble: String?
 
-    /// With a range: the charge being held. Only ever follows it down.
+    /// There was a record, and it cannot be read.
+    private var isLost = false
+    /// Everything was to be undone, and macOS has not confirmed it.
+    private var isLeaving = false
+
+    /// With a range: the charge being held. Follows it down, and up only when it
+    /// has clearly risen.
     private var held: Int?
     private var pause: Pause?
 
@@ -85,7 +96,7 @@ public final class ChargeController: @unchecked Sendable {
         self.isAwake = isAwake
         self.restorePatience = restorePatience
         self.now = now
-        record = store.load()
+        do { record = try store.load() } catch { isLost = true }
     }
 
     // MARK: requests
@@ -130,7 +141,10 @@ public final class ChargeController: @unchecked Sendable {
     /// and whoever asks next would take the present one for it.
     public func restoreOriginal() -> Bool {
         lock.withLock {
+            // Another limit may have been set since the last look.
+            observe()
             if let record, !record.hasYielded {
+                isLeaving = true
                 do { try limiter.write(record.original) } catch { return false }
                 let deadline = ProcessInfo.processInfo.systemUptime + restorePatience
                 while (try? limiter.read()) != record.original {
@@ -151,7 +165,8 @@ public final class ChargeController: @unchecked Sendable {
             if let asleepSince, isAwake(), hasPassed(Self.longestFallingAsleep, since: asleepSince) {
                 self.asleepSince = nil
             }
-            guard record != nil, asleepSince == nil, let reading = battery.read() else { return }
+            if isLost { rescue() }
+            guard record != nil, !isLeaving, asleepSince == nil, let reading = battery.read() else { return }
             observe()
             do { try advance(reading) } catch { trouble = error.localizedDescription }
             lastTick = now()
@@ -172,12 +187,27 @@ public final class ChargeController: @unchecked Sendable {
         }
     }
 
+    /// The helper is about to end, perhaps for good. What stays in force must be
+    /// a limit somebody chose, not one that only held the charge for a while.
+    public func willEnd() {
+        lock.withLock {
+            guard let record else { return }
+            observe()
+            guard self.record?.hasYielded == false else { return }
+            if isLeaving {
+                try? limiter.write(record.original)
+            } else if pause != nil || held != nil, let reading = battery.read() {
+                pause = nil
+                held = nil
+                try? register(reading)
+            }
+        }
+    }
+
     public func didWake() {
         lock.withLock {
             asleepSince = nil
             if request?.isConfirmed == false { request?.at = now() }
-            // Charged while asleep: holding the old value would drain it again.
-            if let held, let reading = battery.read(), reading.percent >= held + Self.clearRise { self.held = nil }
             tick()
         }
     }
@@ -192,16 +222,18 @@ public final class ChargeController: @unchecked Sendable {
             let present = try limiter.read()
             let before = (record, held, pause)
             asleepSince = nil
+            isLeaving = false
             do {
                 // A limit that another program set since is the one to go back to.
                 var next: ChargeRecord
                 if let record, !record.hasYielded { next = record } else {
-                    next = ChargeRecord(original: max(present, ChargeSettings.limits.lowerBound))
+                    next = ChargeRecord(original: present >= Self.lowestOwn ? present : ChargeSettings.limits.upperBound)
                     next.lastCalibration = record?.lastCalibration
                 }
                 try edit(&next, reading)
                 try store.save(next)
                 record = next
+                isLost = false
                 // Asking for the same again is how a limit that macOS did not
                 // take, or that another program replaced, is set once more.
                 let isRepeat = trouble != nil || (request?.isConfirmed == true && request?.percent != present)
@@ -215,6 +247,18 @@ public final class ChargeController: @unchecked Sendable {
                 throw error
             }
             return describe(reading)
+        }
+    }
+
+    /// Without the record nobody knows what the limit was. One that a person can
+    /// have set is left alone, and any other must not stay.
+    private func rescue() {
+        guard let present = try? limiter.read() else { return }
+        isLost = false
+        if present < Self.lowestOwn {
+            record = ChargeRecord(original: ChargeSettings.limits.upperBound)
+        } else {
+            _ = store.remove()
         }
     }
 
@@ -249,7 +293,7 @@ public final class ChargeController: @unchecked Sendable {
 
     private func advance(_ reading: ChargeReading, insisting: Bool = false) throws {
         guard registered != nil, let record, !record.hasYielded else { return }
-        if record.fullOnce, reading.percent >= 100 || !reading.externalPower {
+        if record.fullOnce, !reading.externalPower {
             held = nil
             update { $0.fullOnce = false }
         }
@@ -272,14 +316,16 @@ public final class ChargeController: @unchecked Sendable {
         if reading.percent < low {
             held = nil
             if record?.isFilling == false { update { $0.isFilling = true } }
-        } else if reading.percent >= settings.limit, held == nil {
+        } else if reading.percent >= settings.limit, held.map({ reading.percent >= $0 + Self.clearRise }) ?? true {
             held = settings.limit
             if record?.isFilling == true { update { $0.isFilling = false } }
         } else if record?.isFilling == false {
             // Down with the charge, so that what a burst of work took is not
-            // topped up. Never up again, or it would follow a reading that
-            // wavers between two values.
-            held = min(held ?? settings.limit, reading.percent)
+            // topped up. Up again only by a clear step, or it would follow a
+            // reading that wavers between two values. Charged while asleep, or
+            // after one wrong reading, the old value would drain the battery.
+            let hasRisen = held.map { reading.percent >= $0 + Self.clearRise } ?? true
+            held = min(hasRisen ? settings.limit : held ?? settings.limit, reading.percent)
         }
     }
 
@@ -290,7 +336,11 @@ public final class ChargeController: @unchecked Sendable {
         }
         if let pause {
             let isCool = reading.temperature.map { $0 <= heat - Self.coolingMargin } ?? true
-            if isCool, hasPassed(Self.shortestPause, since: pause.since) { self.pause = nil }
+            if isCool, hasPassed(Self.shortestPause, since: pause.since) {
+                self.pause = nil
+            } else if reading.percent >= pause.percent + Self.clearRise {
+                self.pause = Pause(percent: reading.percent, since: pause.since)
+            }
         } else if let celsius = reading.temperature, celsius > heat, reading.isCharging {
             pause = Pause(percent: max(ChargeSettings.limits.lowerBound, reading.percent), since: now())
         }
@@ -306,7 +356,14 @@ public final class ChargeController: @unchecked Sendable {
     }
 
     private func register(_ reading: ChargeReading, insisting: Bool = false) throws {
-        guard let wanted, wanted != request?.percent else { return }
+        guard let wanted, record?.hasYielded == false else { return }
+        if let request, request.percent == wanted {
+            // Lost on the way. It is asked for again, but not all the time.
+            guard !request.isConfirmed, hasPassed(Self.retryInterval, since: request.at) else { return }
+            self.request?.at = now()
+            do { try limiter.write(wanted) } catch ChargeError.noAnswer {}
+            return
+        }
         // While an earlier request is on its way, the present value says nothing.
         let isSettled = request?.isConfirmed ?? !insisting
         if isSettled, registered == wanted {
@@ -364,7 +421,8 @@ public final class ChargeController: @unchecked Sendable {
 
     private func describe(_ reading: ChargeReading?) -> ChargeStatus {
         ChargeStatus(settings: record?.settings, activity: activity(reading), registeredLimit: registered,
-                     lastCalibration: record?.lastCalibration, problem: problem(reading))
+                     lastCalibration: record?.lastCalibration, problem: problem(reading),
+                     hasYielded: record?.hasYielded ?? false, originalLimit: record?.original)
     }
 
     private func activity(_ reading: ChargeReading?) -> ChargeStatus.Activity {
@@ -375,7 +433,10 @@ public final class ChargeController: @unchecked Sendable {
         // reports counts.
         if record.hasYielded || trouble != nil { return approach(registered ?? 100, reading) }
         if pause != nil, reading.percent >= ChargeSettings.limits.lowerBound { return .pausedForHeat }
-        if record.fullOnce { return .chargingToFullOnce }
+        if record.fullOnce {
+            let isFull = reading.percent >= 100 || (!reading.isCharging && reading.percent >= 100 - Self.clearRise)
+            return isFull ? .fullOnce : .chargingToFullOnce
+        }
         let limit = record.settings?.limit ?? record.original
         if held != nil, reading.percent < limit { return .holdingInRange }
         return approach(limit, reading)
@@ -427,6 +488,7 @@ public final class ChargeController: @unchecked Sendable {
         lowest = nil
         isCalibrating = false
         hasLooked = false
+        isLeaving = false
     }
 
     /// Also true when the clock was set back, so that nothing waits for a time

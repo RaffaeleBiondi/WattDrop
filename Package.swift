@@ -30,6 +30,11 @@ let package = Package(
             swiftSettings: [.swiftLanguageMode(.v5)]
         ),
         .testTarget(
+            name: "WattDropAppTests",
+            dependencies: ["WattDrop", "WattDropKit"],
+            swiftSettings: [.swiftLanguageMode(.v5)]
+        ),
+        .testTarget(
             name: "WattDropHelperKitTests",
             dependencies: ["WattDropHelperKit"],
             swiftSettings: [.swiftLanguageMode(.v5)]

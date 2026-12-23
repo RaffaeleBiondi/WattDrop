@@ -44,6 +44,7 @@ public final class HelperLink: @unchecked Sendable {
     /// A call that answers with JSON or a reason.
     public func ask<Answer: Decodable>(
         _ type: Answer.Type = Answer.self, within patience: TimeInterval,
+        isolation: isolated (any Actor)? = #isolation,
         _ call: @escaping (WattDropHelperXPC, @escaping (Data?, String?) -> Void) -> Void
     ) async throws -> Answer {
         let data: Data = try await send(within: patience) { helper, finish in
@@ -55,8 +56,11 @@ public final class HelperLink: @unchecked Sendable {
     }
 
     /// Any other call. `finish` can be called more than once; the first counts.
+    ///
+    /// Runs where the caller does: messages have to leave in the order in which
+    /// they were asked for, or a renewal could overtake giving the fan back.
     public func send<Answer>(
-        within patience: TimeInterval,
+        within patience: TimeInterval, isolation: isolated (any Actor)? = #isolation,
         _ call: @escaping (WattDropHelperXPC, @escaping (Result<Answer, Failure>) -> Void) -> Void
     ) async throws -> Answer {
         try await withCheckedThrowingContinuation { continuation in

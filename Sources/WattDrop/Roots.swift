@@ -104,7 +104,8 @@ struct PanelRoot: View {
         sending = Task {
             try? await Task.sleep(for: .milliseconds(700))
             guard !Task.isCancelled else { return }
-            if Double(new.limit) < monitor.snapshot.percent.rounded(), new.limit != helper.charge?.settings?.limit {
+            if ChargeDraft(new).startsDraining(from: monitor.snapshot.percent,
+                                               registered: helper.charge?.registeredLimit) {
                 propose(new)
             } else {
                 await helper.setCharge(new)

@@ -95,21 +95,21 @@ in force while the Mac sleeps and when WattDrop is closed.
 - **Keep the charge inside a range**, 70–80% to begin with: small dips are not topped up,
   and charging starts again only below the lower end.
 - **Pause when the battery is hot**, above a temperature you choose. Off by default.
-- **Charge to 100% Once**: before a long day. The limit comes back when the battery is
-  full or unplugged.
+- **Charge to 100% Once**: before a long day. It stays full until you unplug, and then the
+  limit comes back.
 - **Recalibration**: now and then macOS charges to 100% whatever the limit. WattDrop tells
   you when it sees that happen.
 
 A limit below the present charge makes macOS run the Mac off the battery until it gets
 there, even with the cable in. WattDrop asks before it sets one. The same happens after
-**Charge to 100% Once**, if the cable stays in when the limit comes back.
+**Charge to 100% Once**, if you plug the cable back in while the charge is above the limit.
 
 ### Temperatures
 
 <img src="docs/window-temperatures.png" width="760" alt="The Temperatures page with the sensors in groups">
 
 Open a group to see each sensor. Apple does not say what its sensors measure: those that
-nobody has identified show only their key, such as `TVC0`.
+nobody has identified show only their key, such as `TfC0`.
 
 ### Your panel
 
@@ -136,11 +136,17 @@ work at all while closed.
 
 ### 1. The app
 
-You need macOS 14 or later and the Xcode command line tools. Open **Terminal**
-(Applications › Utilities) and paste these lines:
+You need macOS 14 or later and Apple's command line tools, version 16 or later. Open
+**Terminal** (Applications › Utilities) and paste this line:
 
 ```bash
-xcode-select --install      # skip this if you have them: it says "already installed"
+xcode-select --install
+```
+
+If a window opens, click **Install** and **wait until it has finished**. If it says that
+they are already installed, go on. Then paste these lines:
+
+```bash
 git clone https://github.com/RaffaeleBiondi/WattDrop.git
 cd WattDrop
 ./build.sh install
@@ -197,7 +203,10 @@ cd WattDrop && git pull && ./build.sh install
 ```
 
 If the helper has changed too, the General page offers **Update…** and asks for the
-password again.
+password again. Until then the fan is macOS's, and the charge limit stays as it was.
+
+If the page says **Installed, but not answering**, WattDrop keeps trying. When that does not
+help, click **Install Again…**
 
 ### Remove
 
@@ -261,7 +270,7 @@ says whether the hotkey registered.
 can and cannot tell you, what the app costs to run, and how the code is laid out.
 
 ```bash
-swift test                          # 553 tests, no hardware needed
+swift test                          # 583 tests, no hardware needed
 .build/release/WattDrop --probe     # the current reading, as text
 .build/release/WattDrop --ports     # what every port reads
 ```
@@ -274,12 +283,13 @@ energy accounting and the runtime estimate. WattDrop adds the devices, the histo
 the hardware, battery and sleep sections, light mode, a new look and lower energy
 use.
 
-The names of the temperature sensors come from three projects:
+The names of the temperature sensors come from four projects:
 [Stats](https://github.com/exelban/stats) by exelban (MIT),
 [aurora-silicon/linux](https://github.com/aurora-silicon/linux) (the files used are GPL
-2.0 or later, or MIT) and
+2.0 or later, or MIT),
 [mac-temp-sensor-analysis](https://github.com/MiikaLaurila/mac-temp-sensor-analysis) by
-MiikaLaurila (MIT).
+MiikaLaurila (MIT) and [pastecheck](https://github.com/Justaboringname/pastecheck) by
+Justaboringname (MIT).
 
 ## License
 

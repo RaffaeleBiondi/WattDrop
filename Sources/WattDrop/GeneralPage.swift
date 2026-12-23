@@ -107,9 +107,10 @@ struct GeneralPage: View {
             Text("Based on [PowerFlow](https://github.com/dylansantwani/powerflow) by Dylan, MIT license.")
             Text("""
                 Sensor names from [Stats](https://github.com/exelban/stats) by exelban, \
-                [aurora-silicon](https://github.com/aurora-silicon/linux) and \
+                [aurora-silicon](https://github.com/aurora-silicon/linux), \
                 [mac-temp-sensor-analysis](https://github.com/MiikaLaurila/mac-temp-sensor-analysis) \
-                by MiikaLaurila, MIT license.
+                by MiikaLaurila and [pastecheck](https://github.com/Justaboringname/pastecheck) \
+                by Justaboringname, MIT license.
                 """)
                 .fixedSize(horizontal: false, vertical: true)
         }
@@ -175,6 +176,7 @@ private struct HelperCard: View {
         case .unknown: "Looking for the helper\u{2026}"
         case .missing: "Not installed"
         case .outdated: "Installed, from another version of WattDrop"
+        case .silent: "Installed, but not answering"
         case .ready: "Installed and running"
         case .working: "Working\u{2026}"
         }
@@ -184,6 +186,7 @@ private struct HelperCard: View {
         switch helper.state {
         case .missing: "Installing it asks for your password once."
         case .outdated: "Nothing can be controlled until it is updated, which asks for your password."
+        case .silent: "WattDrop keeps trying. If it stays like this, install it again or remove it."
         case .unknown, .ready, .working: nil
         }
     }
@@ -198,6 +201,9 @@ private struct HelperCard: View {
             case .outdated:
                 Button("Remove\u{2026}") { Task { await helper.uninstall() } }
                 Button("Update\u{2026}") { Task { await helper.install() } }
+            case .silent:
+                Button("Remove\u{2026}") { Task { await helper.uninstall() } }
+                Button("Install Again\u{2026}") { Task { await helper.install() } }
             case .ready:
                 Button("Remove\u{2026}") { Task { await helper.uninstall() } }
             }

@@ -17,11 +17,24 @@ public struct ChargeRecord: Codable, Equatable, Sendable {
         self.original = original
         self.settings = settings
     }
+
+    /// The way back is what matters most, so nothing else that is missing or
+    /// makes no sense keeps it from being read.
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        original = try c.decode(Int.self, forKey: .original)
+        settings = try? c.decodeIfPresent(ChargeSettings.self, forKey: .settings)
+        isFilling = (try? c.decodeIfPresent(Bool.self, forKey: .isFilling)) ?? false
+        fullOnce = (try? c.decodeIfPresent(Bool.self, forKey: .fullOnce)) ?? false
+        hasYielded = (try? c.decodeIfPresent(Bool.self, forKey: .hasYielded)) ?? false
+        lastCalibration = try? c.decodeIfPresent(Date.self, forKey: .lastCalibration)
+    }
 }
 
 public protocol ChargeStoring: AnyObject {
-    /// Nil when there is none, or none that can be trusted.
-    func load() -> ChargeRecord?
+    /// Nil when there is none. Throws when there is one that cannot be read or
+    /// trusted.
+    func load() throws -> ChargeRecord?
     func save(_ record: ChargeRecord) throws
     /// True when there is no record left.
     func remove() -> Bool
@@ -40,21 +53,26 @@ public final class ChargeStore: ChargeStoring {
 
     public init(folder: String = ChargeStore.folder) { self.folder = folder }
 
-    public func load() -> ChargeRecord? {
-        guard let directory = openFolder(creating: false) else { return nil }
+    public func load() throws -> ChargeRecord? {
+        guard let directory = openFolder(creating: false) else {
+            if access(folder, F_OK) != 0, errno == ENOENT { return nil }
+            throw ChargeError.noRecord
+        }
         defer { close(directory) }
         let file = openat(directory, Self.name, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
-        guard file >= 0 else { return nil }
+        guard file >= 0 else {
+            if errno == ENOENT { return nil }
+            throw ChargeError.noRecord
+        }
         defer { close(file) }
         var info = stat()
         guard fstat(file, &info) == 0, info.st_mode & S_IFMT == S_IFREG, info.st_uid == geteuid(),
               info.st_mode & 0o022 == 0, (1...off_t(Self.largest)).contains(info.st_size)
-        else { return nil }
+        else { throw ChargeError.noRecord }
         var data = Data(count: Int(info.st_size))
         let count = data.withUnsafeMutableBytes { Darwin.read(file, $0.baseAddress, $0.count) }
-        // The settings check themselves while being decoded.
         guard count == data.count, let record = try? JSONDecoder().decode(ChargeRecord.self, from: data),
-              ChargeSettings.limits.contains(record.original) else { return nil }
+              ChargeSettings.limits.contains(record.original) else { throw ChargeError.noRecord }
         return record
     }
 

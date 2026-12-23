@@ -181,6 +181,19 @@ final class TemperatureSamplerTests: XCTestCase {
         XCTAssertEqual(readings, [reading("Tp00", 50)])
     }
 
+    /// Copies and estimates have names, so that nobody takes them for a hotter part.
+    func testWhatAnM5WorksOutItselfIsCalledAnEstimate() {
+        for key in ["TVC0", "TVD0", "TVG0", "TCMb"] {
+            XCTAssertTrue(m5.name(of: key)?.contains("estimated") ?? false, key)
+            XCTAssertEqual(m5.group(of: key), .other, "no fan may follow it")
+        }
+        XCTAssertEqual(m5.name(of: "TPDX"), "Power management chip, hottest")
+        XCTAssertNil(m5.name(of: "TfC0"), "not established")
+        XCTAssertNil(TemperatureCatalog(chip: "Apple M4", coreLevels: []).name(of: "TVC0"))
+        XCTAssertFalse(m5.isTemperature("TR0Z"))
+        XCTAssertTrue(TemperatureCatalog(chip: "Apple M4", coreLevels: []).isTemperature("TR0Z"))
+    }
+
     /// Bytes of `TG0B` and `TR0Z` as an M5 gave them.
     func testDecodesFixedPoint() {
         XCTAssertEqual(TemperatureSampler.celsius(bytes: [51, 51, 30, 0, 0, 0, 0, 0], type: "ioft")!, 30.2, accuracy: 0.001)

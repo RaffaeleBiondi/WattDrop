@@ -59,6 +59,7 @@ struct OverviewPage: View {
         case .unknown, .working: return Reading(note: "Looking\u{2026}")
         case .missing: return Reading(note: "Needs the helper")
         case .outdated: return Reading(note: "Needs the helper updated")
+        case .silent: return Reading(note: "The helper does not answer")
         case .ready: break
         }
         guard let limit = helper.charge?.registeredLimit ?? helper.charge?.settings?.limit else {

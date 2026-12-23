@@ -102,6 +102,7 @@ struct FanPage: View {
         switch helper.state {
         case .missing: return ("Read only", "until the helper is installed")
         case .outdated: return ("Read only", "until the helper is updated")
+        case .silent: return ("Read only", "the helper does not answer")
         case .unknown, .working: return ("\u{2013}", "in force")
         case .ready:
             guard let fan = helper.fan else { return ("\u{2013}", "in force") }
@@ -136,6 +137,11 @@ struct FanPage: View {
                       text: "The installed helper belongs to another version of WattDrop. "
                           + "What you set here is kept, but not used until it is updated.",
                       button: "Update Helper\u{2026}", action: install)
+        case .silent:
+            FanNotice(symbol: "exclamationmark.triangle",
+                      text: "The helper is installed but does not answer, so macOS controls the fan. "
+                          + "WattDrop keeps trying. If it stays like this, install it again.",
+                      tone: .device, button: "Install Again\u{2026}", action: install)
         case .working:
             FanNotice(symbol: "hourglass", text: "The helper is being installed or removed. macOS may be asking for your password.")
         case .unknown:

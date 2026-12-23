@@ -7,6 +7,8 @@ public protocol ChargeControlling: AnyObject {
     func status() -> ChargeStatus
     func willSleep()
     func didWake()
+    /// Leaves a limit in force that can stay if the helper never comes back.
+    func willEnd()
     /// Puts back the limit there was before the helper.
     func restoreOriginal() -> Bool
 }
@@ -138,9 +140,14 @@ public final class HelperService: NSObject, NSXPCListenerDelegate {
     }
 
     /// For a signal to end. The charge limit stays: it is meant to outlive this
-    /// process. False if the fan could not be confirmed back in time.
+    /// process, and `willEnd` sees to it that it is the one that was chosen. False if the fan could not be confirmed back in time.
     public func shutDown(within patience: TimeInterval = 3) -> Bool {
         let done = DispatchSemaphore(value: 0), stopped = DispatchSemaphore(value: 0)
+        let settled = DispatchSemaphore(value: 0)
+        chargeQueue.async { [self] in
+            charge.willEnd()
+            settled.signal()
+        }
         powerQueue.async { [self] in
             power.stop()
             stopped.signal()
@@ -162,6 +169,7 @@ public final class HelperService: NSObject, NSXPCListenerDelegate {
         if !isReturned { tryLastResort() }
         // launchd ends whatever is left of `powermetrics` along with the helper.
         _ = stopped.wait(timeout: .now() + 0.5)
+        _ = settled.wait(timeout: .now() + patience)
         return isReturned
     }
 
@@ -324,9 +332,14 @@ public final class HelperService: NSObject, NSXPCListenerDelegate {
     }
 
     fileprivate func prepareForRemoval(_ user: uid_t, _ reply: @escaping (Bool) -> Void) {
+        guard enter(queue) else { return reply(false) }
         doorQueue.async { [self] in
-            guard admits(user) else { return reply(false) }
+            guard admits(user) else {
+                leave(queue)
+                return reply(false)
+            }
             queue.async { [self] in
+                defer { leave(queue) }
                 let fanReturned = watched { fan?.release() ?? false }
                 powerQueue.async { [self] in stopPower() }
                 // Not short-circuited: one failing is no reason to skip the other.

@@ -19,6 +19,8 @@ struct BatteryPage: View {
     @State private var draft: ChargeDraft
     /// The draft would drain the battery and waits for a yes.
     @State private var isAsking = false
+    /// The same for ending a full charge.
+    @State private var isStopping = false
     /// Why the last request failed. Kept here because the next successful
     /// refresh clears the model's own.
     @State private var refusal: String?
@@ -52,7 +54,8 @@ struct BatteryPage: View {
             if !isDragging, !isAsking, pending == nil { reset() }
         }
         .onChange(of: helper.charge?.activity) { _, activity in
-            if activity != .chargingToFullOnce, activity != .pausedForHeat { askedForFull = false }
+            if activity != .chargingToFullOnce, activity != .fullOnce, activity != .pausedForHeat { askedForFull = false }
+            if !isFillingUp { isStopping = false }
         }
         .task {
             while !Task.isCancelled {
@@ -127,6 +130,10 @@ struct BatteryPage: View {
                   "A small system program for what macOS lets only an administrator do: the charge limit, the fan "
                     + "and some power readings. macOS asks for your password once. You can remove it at any time.",
                   button: "Install\u{2026}")
+        case .silent:
+            offer("WattDrop's helper is installed but does not answer",
+                  "WattDrop keeps trying. If it stays like this, install it again. macOS asks for your password.",
+                  button: "Install Again\u{2026}")
         case .outdated:
             offer("The helper is from another version of WattDrop",
                   "It has to be replaced before the limit can be changed. macOS asks for your password.",
@@ -169,12 +176,13 @@ struct BatteryPage: View {
                         Slider(value: Binding(get: { Double(draft.limit) }, set: { draft.setLimit(Int($0)) }),
                                in: 20...100, step: 5) { Text("Charge limit") } onEditingChanged: {
                             isDragging = $0
-                            if !$0 { send() }
+                            // An earlier change goes along with where this ends.
+                            if $0 { pending?.cancel(); pending = nil } else { send() }
                         }
                         .labelsHidden()
                         number("Charge limit", draft.limit, unit: "%") { draft.setLimit($0) }
                     }
-                    if isAsking { question }
+                    if isAsking { question("\(draft.limit)%", cancel: reset, apply: apply) }
                     Divider()
                     setting("Keep the charge inside a range",
                             "Small dips are not topped up, so the battery is spared many tiny recharges.") {
@@ -199,8 +207,16 @@ struct BatteryPage: View {
                 }
                 Divider()
                 setting("Before a long day", fullCaption) {
-                    Button(isFillingUp ? "Stop" : "Charge to 100% Once") { chargeToFull(!isFillingUp) }
+                    Button(isFillingUp ? "Stop" : "Charge to 100% Once") { if isFillingUp { stopFilling() } else { chargeToFull(true) } }
                         .disabled(!isFillingUp && (!snapshot.externalConnected || snapshot.percent >= 100))
+                }
+                if isStopping {
+                    question(helper.charge?.settings.map { "\($0.limit)%" } ?? "its limit") {
+                        isStopping = false
+                    } apply: {
+                        isStopping = false
+                        chargeToFull(false)
+                    }
                 }
             }
             .disabled(!helper.isReady)
@@ -213,24 +229,26 @@ struct BatteryPage: View {
     }
 
     private var fullCaption: String {
-        snapshot.externalConnected ? "The limit comes back as soon as it is full or unplugged."
+        snapshot.externalConnected ? "It stays full until you unplug, and then the limit comes back."
                                    : "Plug in the cable first."
     }
 
-    private var isFillingUp: Bool { helper.charge?.activity == .chargingToFullOnce || askedForFull }
+    private var isFillingUp: Bool {
+        helper.charge?.activity == .chargingToFullOnce || helper.charge?.activity == .fullOnce || askedForFull
+    }
 
     /// Asked first, because it uses up the battery with the cable in.
-    private var question: some View {
+    private func question(_ goal: String, cancel: @escaping () -> Void, apply: @escaping () -> Void) -> some View {
         HStack(spacing: 10) {
             Image(systemName: "battery.50percent").foregroundStyle(palette.text(.device)).accessibilityHidden(true)
             Text("The battery is at \(Int(snapshot.percent.rounded()))%. The Mac will run off it until it gets to "
-                + "\(draft.limit)%, even with the cable in.")
+                + "\(goal), even with the cable in.")
                 .font(.system(size: 12))
                 .foregroundStyle(palette.text(.device))
                 .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
-            Button("Cancel") { reset() }
-            Button("Apply") { apply() }.keyboardShortcut(.defaultAction)
+            Button("Cancel", action: cancel)
+            Button("Apply", action: apply).keyboardShortcut(.defaultAction)
         }
         .padding(10)
         .background(palette.surface(.device), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
@@ -243,7 +261,7 @@ struct BatteryPage: View {
     private func send(again: Bool = false) {
         pending?.cancel()
         pending = nil
-        guard again || draft.settings != helper.charge?.settings else {
+        guard again || wanted != helper.charge?.settings else {
             isAsking = false
             return
         }
@@ -259,19 +277,28 @@ struct BatteryPage: View {
 
     private func apply() {
         isAsking = false
-        let settings = draft.settings
+        let settings = wanted
         if draft.isLimited { Self.last = settings }
         Task {
-            await helper.setCharge(settings)
-            refusal = helper.problem
+            refusal = await helper.setCharge(settings)
             if refusal != nil { reset() }
         }
     }
 
+    /// The controls, on top of a limit of macOS's own if nothing was asked for yet.
+    private var wanted: ChargeSettings {
+        draft.settings(over: helper.charge.flatMap { $0.settings == nil ? $0.registeredLimit : nil })
+    }
+
+    /// Above the limit it uses up the battery at once, so that is asked first.
+    private func stopFilling() {
+        let limit = helper.charge?.settings?.limit ?? helper.charge?.originalLimit ?? 100
+        if snapshot.percent.rounded() > Double(limit) { isStopping = true } else { chargeToFull(false) }
+    }
+
     private func chargeToFull(_ on: Bool) {
         Task {
-            await helper.chargeToFullOnce(on)
-            refusal = helper.problem
+            refusal = await helper.chargeToFullOnce(on)
             askedForFull = on && refusal == nil
         }
     }
@@ -424,6 +451,7 @@ extension BatteryPage {
     }
 
     private final class NoHelper: HelperConnection {
+        let isInstalled = false
         private let charge: ChargeStatus?
         init(_ charge: ChargeStatus?) { self.charge = charge }
 

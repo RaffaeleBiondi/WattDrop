@@ -118,11 +118,11 @@ final class PowerHistoryTests: XCTestCase {
         var history = PowerHistory()
         feed(&history, reading(input: 20), at: stride(from: 0, through: 600, by: 10))
         history.interrupt()
-        feed(&history, reading(input: 20), at: [600 + 7200])
+        feed(&history, reading(input: 20), at: [7800.0])
         XCTAssertEqual(covered(history, .tenMinutes), 0)
         XCTAssertEqual(covered(history, .oneHour), 0)
         XCTAssertEqual(covered(history, .day), 600, accuracy: 1e-5)
-        feed(&history, reading(input: 20), at: [600 + 7200 + 200_000])
+        feed(&history, reading(input: 20), at: [207_800.0])
         XCTAssertEqual(covered(history, .day), 0)
     }
 

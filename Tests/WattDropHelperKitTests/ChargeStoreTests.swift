@@ -28,15 +28,15 @@ final class ChargeStoreTests: XCTestCase {
     }
 
     func testRoundTripAndPermissions() throws {
-        XCTAssertNil(store.load())
+        XCTAssertNil(try store.load())
         try store.save(record())
         try store.save(record())
-        XCTAssertEqual(store.load(), record())
+        XCTAssertEqual(try store.load(), record())
         XCTAssertEqual(try mode(folder), 0o700)
         XCTAssertEqual(try mode(file), 0o600)
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: folder), [ChargeStore.name])
         XCTAssertTrue(store.remove())
-        XCTAssertNil(store.load())
+        XCTAssertNil(try store.load())
         XCTAssertTrue(store.remove())
     }
 
@@ -51,15 +51,24 @@ final class ChargeStoreTests: XCTestCase {
         try store.save(record())
         let good = try XCTUnwrap(FileManager.default.contents(atPath: file))
         let text = try XCTUnwrap(String(data: good, encoding: .utf8))
-        for bad in ["", "{", "[]", text.replacingOccurrences(of: "\"limit\":80", with: "\"limit\":5"),
+        for bad in ["", "{", "[]",
                     text.replacingOccurrences(of: "\"original\":90", with: "\"original\":0"),
                     String(repeating: " ", count: 20_000) + text] {
             XCTAssertNotEqual(bad, text)
             try Data(bad.utf8).write(to: URL(fileURLWithPath: file))
-            XCTAssertNil(store.load())
+            XCTAssertThrowsError(try store.load(), bad.prefix(200).description)
         }
         try store.save(record())
-        XCTAssertEqual(store.load(), record())
+        XCTAssertEqual(try store.load(), record())
+    }
+
+    /// What the limit was before is worth more than all the rest.
+    func testTheWayBackSurvivesWhatCannotBeRead() throws {
+        try store.save(record())
+        for text in ["{\"original\":90}", "{\"original\":90,\"settings\":{\"limit\":5},\"isFilling\":7}"] {
+            try Data(text.utf8).write(to: URL(fileURLWithPath: file))
+            XCTAssertEqual(try store.load(), ChargeRecord(original: 90))
+        }
     }
 
     func testLinksAreNotFollowed() throws {
@@ -67,16 +76,16 @@ final class ChargeStoreTests: XCTestCase {
         try store.save(record())
         try FileManager.default.moveItem(atPath: file, toPath: elsewhere)
         try FileManager.default.createSymbolicLink(atPath: file, withDestinationPath: elsewhere)
-        XCTAssertNil(store.load())
+        XCTAssertThrowsError(try store.load())
         // Saving replaces the link and leaves what it points at alone.
         let before = FileManager.default.contents(atPath: elsewhere)
         try store.save(ChargeRecord(original: 100))
         XCTAssertEqual(FileManager.default.contents(atPath: elsewhere), before)
-        XCTAssertEqual(store.load()?.original, 100)
+        XCTAssertEqual(try store.load()?.original, 100)
 
         let linked = base + "/linked"
         try FileManager.default.createSymbolicLink(atPath: linked, withDestinationPath: folder)
-        XCTAssertNil(ChargeStore(folder: linked).load())
+        XCTAssertThrowsError(try ChargeStore(folder: linked).load())
         XCTAssertThrowsError(try ChargeStore(folder: linked).save(record()))
         XCTAssertFalse(ChargeStore(folder: linked).remove())
     }
@@ -84,7 +93,7 @@ final class ChargeStoreTests: XCTestCase {
     func testFileOthersCanWriteIsNotTrusted() throws {
         try store.save(record())
         chmod(file, 0o666)
-        XCTAssertNil(store.load())
+        XCTAssertThrowsError(try store.load())
     }
 
     // MARK: the log

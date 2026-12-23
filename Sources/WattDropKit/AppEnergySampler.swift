@@ -118,7 +118,7 @@ public enum AppPowerAggregator {
     ) -> [AppPower] {
         guard interval > 0 else { return [] }
 
-        let byPid = Dictionary(uniqueKeysWithValues: current.map { ($0.pid, $0) })
+        let byPid = Dictionary(current.map { ($0.pid, $0) }, uniquingKeysWith: { $1 })
         var totals: [Int32: (name: String, joules: Double)] = [:]
 
         for sample in current {
@@ -220,7 +220,7 @@ public final class AppEnergySampler {
     }
 
     private func store(_ samples: [ProcessSample], at now: Date) {
-        previous = Dictionary(uniqueKeysWithValues: samples.map { ($0.pid, $0) })
+        previous = Dictionary(samples.map { ($0.pid, $0) }, uniquingKeysWith: { $1 })
         lastSampledAt = now
     }
 

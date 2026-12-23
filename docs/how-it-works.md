@@ -119,6 +119,13 @@ code. The names come from:
   whose authors loaded one cluster at a time, which macOS does not allow;
 - [MiikaLaurila/mac-temp-sensor-analysis](https://github.com/MiikaLaurila/mac-temp-sensor-analysis),
   which found that sensors on an M5 share a core.
+- [Justaboringname/pastecheck](https://github.com/Justaboringname/pastecheck), for the
+  estimates below, checked on an M5 with 50 readings a second apart
+
+On an M5 the hottest figures are no sensors. `TVC0` is the hottest CPU probe plus a few
+degrees, 5.5 in those readings, `TVG0` the same for the GPU, `TVD0` the higher of the two,
+and `TCMb` repeats `TVD0` a second later. They are the Mac's own estimate for the spots
+between its probes, and the page calls them that. The fan does not follow them.
 
 On the M5 here, only the `Te` keys cooled when the efficiency cores alone eased off, so
 those are the efficiency cores and the `Tp` keys the super cores. A name says which
@@ -254,12 +261,17 @@ While it holds the fan, the helper looks every 2 seconds:
   speed until the chip is below 92 °C.
 - Speeding up is immediate. Slowing down is gradual, and the curve follows the temperature
   down only once it has fallen by 3 °C.
+- The temperature counts as unreadable when a whole part of the chip stops answering, or
+  when no CPU core has a sensible one, even if other sensors still do.
+- If the fan does not go back to Apple's control when it is told to, it is set to full speed
+  and told again every 2 seconds.
 - The fan goes back to Apple's control if the sensors cannot be read, writes keep failing
   or another program changes the fan, and before the Mac sleeps. The app's next renewal
   takes it again once the Mac is awake for good: the short wakes that macOS makes during
   the night do not count.
 - If the helper itself crashes, launchd starts a new one, and the first thing that does is
-  give the fan back. One that hangs is noticed within half a minute and ends itself.
+  give the fan back. One that hangs is noticed within half a minute and ends itself. If
+  the Mac's controller does not answer the new one, it keeps asking.
 
 A Mac whose fans use other keys than an M5's counts as having none that can be controlled.
 
@@ -274,7 +286,9 @@ update; if the parts it relies on are missing, the helper says that no limit is 
 macOS treats that number as the charge to hold, not only as the point to stop charging. So
 with a limit below the present charge it runs the Mac off the battery until the charge gets
 there, even with the cable in. WattDrop cannot turn that off, so it asks before setting such
-a limit. The same happens when the limit comes back after a full charge.
+a limit, and before ending **Charge to 100% Once** early. A full charge is kept until the
+cable comes out. If it goes back in soon after, the Mac runs off the battery down to the
+limit.
 
 **The range** avoids small top-ups by moving the limit. A burst of work that needs more
 than the adapter gives takes a few percent out of the battery, and with a fixed limit macOS
@@ -286,6 +300,11 @@ Following the charge takes the helper but not the app.
 **Pause when hot** works the same way: the limit is set to the present charge when the
 battery passes the chosen temperature, 35 °C to begin with. Charging goes on once it is 2 °C
 cooler, and after five minutes at the earliest. The pause ends when the Mac goes to sleep.
+
+Both move macOS's limit for a while only. When the helper ends, for a restart or an update,
+it first puts back the limit you chose. A request that macOS did not take is repeated every
+five minutes. If the file with the limit to restore cannot be read, a limit below 80%, which
+System Settings does not offer, is taken for a leftover and set to 100%.
 
 **Recalibration.** Now and then macOS charges to 100% whatever the limit, to measure the
 battery. When the charge climbs past the limit, the helper looks in the system log for
@@ -309,7 +328,7 @@ on the 340 pt panel, and the colours are in
 [`Tone.swift`](Sources/WattDropKit/Tone.swift) with a test for text contrast.
 
 ```bash
-swift test                                  # 553 tests, no hardware needed
+swift test                                  # 583 tests, no hardware needed
 ./build.sh                                  # bundle without installing
 
 .build/release/WattDrop --probe            # current reading, balance check, runtime

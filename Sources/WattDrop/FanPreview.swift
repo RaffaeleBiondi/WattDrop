@@ -86,6 +86,7 @@ enum FanPreview {
 /// Repeats what the render was given, and obeys nothing.
 @MainActor
 private final class StillHelper: HelperConnection {
+    let isInstalled = false
     private struct Absent: Error {}
     private let fan: FanStatus?
 

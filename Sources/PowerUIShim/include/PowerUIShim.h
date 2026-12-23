@@ -15,6 +15,8 @@ enum {
     WD_LIMIT_NOT_ROOT = -4,
     /// The preference could not be stored.
     WD_LIMIT_NOT_SAVED = -5,
+    /// A write that did not take place, because macOS did not answer beforehand.
+    WD_LIMIT_NOT_ASKED = -6,
 };
 
 /// The limit macOS holds, in percent, or an error. Works without root.

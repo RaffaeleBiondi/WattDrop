@@ -28,7 +28,8 @@ public final class SystemChargeReading: ChargeReadingSource {
     public init() {}
 
     public func read() -> ChargeReading? {
-        guard let source = PowerReader.readPowerSources() else { return nil }
+        // Zero is also what a missing figure reads as, and no limit may follow that.
+        guard let source = PowerReader.readPowerSources(), source.percent > 0 else { return nil }
         // Rounded up: a limit one below the charge would have macOS drain it.
         return ChargeReading(
             percent: Int(source.percent.rounded(.up)), isCharging: source.isCharging,

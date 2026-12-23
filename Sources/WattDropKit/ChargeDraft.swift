@@ -67,8 +67,12 @@ public struct ChargeDraft: Equatable, Sendable {
         heatLimit = min(max(celsius, ChargeSettings.heatLimits.lowerBound), ChargeSettings.heatLimits.upperBound)
     }
 
-    public var settings: ChargeSettings {
-        ChargeSettings(limit: isLimited ? limit : 100, resumeBelow: isLimited && hasRange ? resumeBelow : nil,
+    public var settings: ChargeSettings { settings(over: nil) }
+
+    /// - Parameter own: the limit macOS holds although none was asked for here.
+    ///   Choosing something else, such as the heat pause, must not take it away.
+    public func settings(over own: Int?) -> ChargeSettings {
+        ChargeSettings(limit: isLimited ? limit : own ?? 100, resumeBelow: isLimited && hasRange ? resumeBelow : nil,
                        heatLimit: pausesForHeat ? heatLimit : nil) ?? ChargeDefaults.standard
     }
 
@@ -91,6 +95,7 @@ public enum ChargeWords {
         case .holdingInRange: return "Holding inside the range"
         case .pausedForHeat: return "Paused while the battery cools down"
         case .chargingToFullOnce: return isCharging ? "Charging to 100% this once" : "Waiting to charge to 100%"
+        case .fullOnce: return "Full until you unplug"
         case .calibrating: return "macOS is recalibrating the battery"
         case .onBattery: return "On battery"
         }
@@ -122,7 +127,7 @@ public enum ChargeWords {
         case .pausedForHeat:
             guard let heat = status.settings?.heatLimit else { return nil }
             return String(format: "Charging stopped above %.0f\u{00B0}C. It goes on once the battery is 2\u{00B0} cooler.", heat)
-        case .chargingToFullOnce: return "The limit comes back once it is full or unplugged."
+        case .chargingToFullOnce, .fullOnce: return "The limit comes back when you unplug."
         case .calibrating: return "It charges past the limit to measure the battery. The limit comes back by itself."
         case .onBattery:
             guard let limit = status.registeredLimit, limit < 100 else { return nil }

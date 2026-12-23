@@ -13,6 +13,8 @@ final class HelperClient: HelperConnection {
         NSXPCConnection(machServiceName: HelperContract.label, options: .privileged)
     }
 
+    var isInstalled: Bool { FileManager.default.fileExists(atPath: HelperInstallation.system.plistPath) }
+
     func version() async -> Int? {
         try? await link.send(within: 3) { helper, finish in helper.version { finish(.success($0)) } }
     }
@@ -52,6 +54,7 @@ final class HelperClient: HelperConnection {
     /// removed all the same: being stopped makes it give the fan back too, and
     /// keeping it would leave no way out. But it is said.
     func uninstall() async throws {
+        let before = try? await chargeStatus()
         let restored: Bool = (try? await link.send(within: Self.slow) { helper, finish in
             helper.prepareForRemoval { finish(.success($0)) }
         }) ?? false
@@ -59,13 +62,38 @@ final class HelperClient: HelperConnection {
         do { try await HelperInstaller.uninstall() } catch HelperInstaller.Failure.cancelled where restored {
             throw HelperInstaller.Failure.removalCancelled
         }
-        if !restored { throw NotRestored() }
+        // Being stopped is the helper's second chance to put things back.
+        if !restored, let problem = NotRestored(charge: before) { throw problem }
     }
 
+    /// What is still not as it was. Read without the helper, which is gone.
     private struct NotRestored: LocalizedError {
+        private let isFanHeld: Bool
+        private let original: Int?
+
+        init?(charge: ChargeStatus?) {
+            let smc = SMCReader()
+            let fans = Int(smc?.double("FNum") ?? 0)
+            isFanHeld = (0..<max(0, min(fans, 10))).contains { smc?.double("F\($0)md") == 1 }
+            // With another program's limit in force there was nothing to undo.
+            original = charge?.hasYielded == true ? nil : charge?.originalLimit
+            if !isFanHeld, original == nil, charge != nil { return nil }
+        }
+
         var errorDescription: String? {
-            "The helper was removed, but it did not confirm that the charge limit is back to what it was. "
-                + "Check it in System Settings, under Battery."
+            var text = "The helper was removed."
+            if isFanHeld {
+                text += " The fan is still not back under macOS's control. Install the helper again, which gives "
+                    + "the fan back as it starts, or restart the Mac."
+            }
+            if let original {
+                text += " It did not confirm that the charge limit is back to \(original)%. "
+                    + "Check it in System Settings, under Battery."
+            } else if !isFanHeld {
+                text += " It did not confirm that the charge limit is back to what it was. "
+                    + "Check it in System Settings, under Battery."
+            }
+            return text
         }
     }
 }

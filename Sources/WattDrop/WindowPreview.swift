@@ -172,6 +172,7 @@ enum WindowPreview {
 
     /// Always gives the same answers, so that a render cannot reach a real helper.
     private final class StandIn: HelperConnection {
+        let isInstalled = false
         private struct Absent: Error {}
         private let isThere: Bool
         private let fan: FanStatus

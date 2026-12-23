@@ -12,6 +12,7 @@ import Foundation
 ///   * aurora-silicon/linux, arch/arm64/boot/dts/apple/*hwmon*.dtsi, whose
 ///     authors loaded one cluster at a time, which macOS does not allow
 ///   * MiikaLaurila/mac-temp-sensor-analysis, for which M5 sensors share a core
+///   * Justaboringname/pastecheck, for the estimates that an M5 works out itself
 public struct TemperatureCatalog: Sendable {
     public typealias Group = TemperatureReading.Group
 
@@ -38,6 +39,12 @@ public struct TemperatureCatalog: Sendable {
     }
 
     public func name(of key: String) -> String? { known[key]?.name }
+
+    /// Keys that look like a temperature and are none: on an M5 the first never
+    /// changes, and the second is a limit.
+    public func isTemperature(_ key: String) -> Bool {
+        family != .m5 || !["TR0Z", "TVmS"].contains(key)
+    }
 
     /// Unnamed keys go by their first two letters where those have meant the
     /// same on every chip looked at so far, and otherwise to `other`.
@@ -151,7 +158,12 @@ public struct TemperatureCatalog: Sendable {
                     + Self.numbered("Super cluster", .superCores, "Tp0p Tp0u Tp0y Tp12 Tp16 Tp1E")
                     + Self.numbered("Efficiency cluster", .efficiencyCores, "Te04 Te08 Te0C Te0R")
                     + Self.numbered("GPU", .gpu, "Tg0U Tg0X Tg0d Tg0g Tg0j Tg1Y Tg1c Tg1g")
-                    + [("TAOL", .other, "Ambient")]
+                    + [("TAOL", .other, "Ambient")] + Self.estimates
+                    // Moves with what macOS itself calls "PMU tdie". The last
+                    // was the highest of the others in every one of 50 readings.
+                    + [("TPDX", .other, "Power management chip, hottest")]
+                    + Self.numbered("Power management chip", .other,
+                                    "TPD0 TPD1 TPD2 TPD3 TPD4 TPD5 TPD6 TPD7 TPD8 TPD9 TPDA TPDB TPDC TPDD TPDE TPDF")
             case .m5ProOrMax:
                 // Six super cores and up to twelve performance ones, which take
                 // the efficiency cores' place as the slower kind.
@@ -159,9 +171,19 @@ public struct TemperatureCatalog: Sendable {
                     + Self.numbered("Performance cluster", .efficiencyCores,
                                     "Tp0O Tp0R Tp0U Tp0X Tp0a Tp0d Tp0g Tp0j Tp0m Tp0p Tp0u Tp0y")
                     + Self.numbered("GPU", .gpu, "Tg0U Tg0X Tg0d Tg0g Tg0j Tg1Y Tg1c Tg1g")
-                    + Self.numbered("Memory", .other, "Tm0p")
+                    + Self.numbered("Memory", .other, "Tm0p") + Self.estimates
             }
         }
+
+        /// Worked out by the Mac and measured by no sensor: the hottest probe of
+        /// the CPU or GPU plus a few degrees, for the spots between the probes.
+        /// `TVD0` is the highest of them, and `TCMb` is `TVD0` a second late.
+        private static let estimates: [Sensor] = [
+            ("TVD0", .other, "Chip hotspot, estimated"),
+            ("TCMb", .other, "Chip hotspot, estimated a second ago"),
+            ("TVC0", .other, "CPU hotspot, estimated"),
+            ("TVG0", .other, "GPU hotspot, estimated"),
+        ]
 
         private static func numbered(_ name: String, _ group: Group, _ keys: String) -> [Sensor] {
             keys.split(separator: " ").enumerated().map { index, key in

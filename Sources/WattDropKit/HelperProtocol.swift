@@ -6,6 +6,8 @@ public enum HelperContract {
     /// Raised whenever the helper's code changes. An installed helper with
     /// another version is replaced, which takes the password again.
     public static let version = 2
+    /// The helper's words for a Mac without a fan, which is no failure.
+    public static let noFan = "This Mac has no fan that WattDrop can control."
     /// How long a fan command holds without being renewed. The app renews it
     /// every `renewal` seconds, so one that quits, hangs or crashes gives the
     /// fan back to Apple.
@@ -133,6 +135,8 @@ public struct ChargeStatus: Codable, Equatable, Sendable {
         case holdingInRange
         case pausedForHeat
         case chargingToFullOnce
+        /// Full, and kept so until the cable comes out.
+        case fullOnce
         /// macOS is recalibrating and ignores every limit until it is done.
         case calibrating
         case onBattery
@@ -146,14 +150,21 @@ public struct ChargeStatus: Codable, Equatable, Sendable {
     public var lastCalibration: Date?
     /// macOS did not take the limit.
     public var problem: String?
+    /// Another program has set a limit since, which is left alone.
+    public var hasYielded: Bool
+    /// What removing the helper goes back to. Nil while there is nothing to undo.
+    public var originalLimit: Int?
 
     public init(settings: ChargeSettings?, activity: Activity, registeredLimit: Int? = nil,
-                lastCalibration: Date? = nil, problem: String? = nil) {
+                lastCalibration: Date? = nil, problem: String? = nil, hasYielded: Bool = false,
+                originalLimit: Int? = nil) {
         self.settings = settings
         self.activity = activity
         self.registeredLimit = registeredLimit
         self.lastCalibration = lastCalibration
         self.problem = problem
+        self.hasYielded = hasYielded
+        self.originalLimit = originalLimit
     }
 }
 

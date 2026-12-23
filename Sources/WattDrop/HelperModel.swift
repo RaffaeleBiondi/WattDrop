@@ -5,6 +5,8 @@ import WattDropKit
 /// and renders use a stand-in.
 @MainActor
 protocol HelperConnection: AnyObject {
+    /// Whether its files are there, answering or not.
+    var isInstalled: Bool { get }
     /// Nil when no helper answers.
     func version() async -> Int?
     func setFan(_ command: FanCommand) async throws -> FanStatus
@@ -23,14 +25,24 @@ protocol HelperConnection: AnyObject {
 final class HelperModel: ObservableObject {
     enum State: Equatable {
         case unknown, missing, outdated, ready, working
+        /// Installed, and does not answer.
+        case silent
     }
+
+    /// What a problem is about, so that a success only clears its own.
+    private enum Errand: CaseIterable { case helper, fan, charge, power }
 
     @Published private(set) var state = State.unknown
     @Published private(set) var fan: FanStatus?
     @Published private(set) var charge: ChargeStatus?
     @Published private(set) var power: PowerReport?
-    /// The last thing that went wrong, for the page that caused it.
-    @Published var problem: String?
+    /// What went wrong with something the user asked for, and in the background.
+    @Published private var asked: [Errand: String] = [:]
+    @Published private var polled: [Errand: String] = [:]
+    var problem: String? {
+        Errand.allCases.lazy.compactMap { self.asked[$0] }.first
+            ?? Errand.allCases.lazy.compactMap { self.polled[$0] }.first
+    }
 
     var isReady: Bool { state == .ready }
     /// Whether the app is keeping the fan from Apple.
@@ -40,15 +52,19 @@ final class HelperModel: ObservableObject {
     /// Kept so that it can be renewed. Nil while the fan is Apple's.
     private var held: FanCommand?
     private var renewal: Timer?
+    private var again: Task<Void, Never>?
+    private let retry: Duration
 
-    init(connection: HelperConnection) {
+    init(connection: HelperConnection, retry: Duration = .seconds(5)) {
         self.connection = connection
+        self.retry = retry
     }
 
     /// For renders and previews: fixed contents, no connection.
     init(state: State, fan: FanStatus? = nil, charge: ChargeStatus? = nil,
          power: PowerReport? = nil, connection: HelperConnection) {
         self.connection = connection
+        retry = .seconds(5)
         self.state = state
         self.fan = fan
         self.charge = charge
@@ -56,36 +72,65 @@ final class HelperModel: ObservableObject {
     }
 
     func check() async {
-        switch await connection.version() {
-        case nil: state = .missing
+        guard state != .working else { return }
+        let version = await connection.version()
+        // The password window may have opened meanwhile.
+        guard state != .working else { return }
+        await found(version)
+    }
+
+    private func found(_ version: Int?) async {
+        switch version {
+        case nil: state = connection.isInstalled ? .silent : .missing
         case HelperContract.version: state = .ready
         default: state = .outdated
         }
-        guard isReady else { return }
+        guard isReady else {
+            release()
+            fan = nil
+            charge = nil
+            power = nil
+            polled = [:]
+            if state == .silent { checkAgain() }
+            return
+        }
         await refreshFan()
         await refreshCharge()
     }
 
+    /// It may only be starting, and the fan and the pages wait for it.
+    private func checkAgain() {
+        guard again == nil else { return }
+        again = Task {
+            try? await Task.sleep(for: retry)
+            again = nil
+            await check()
+        }
+    }
+
     func install() async {
+        guard state != .working else { return }
         state = .working
-        problem = nil
-        do { try await connection.install() } catch { problem = error.localizedDescription }
-        await check()
+        asked = [:]
+        do { try await connection.install() } catch { asked[.helper] = error.localizedDescription }
+        await found(await connection.version())
     }
 
     func uninstall() async {
-        let settings = charge?.settings
+        guard state != .working else { return }
+        await refreshCharge()
+        guard state != .working else { return }
+        let before = charge
         release()
         state = .working
-        problem = nil
-        do { try await connection.uninstall() } catch { problem = error.localizedDescription }
-        fan = nil
-        charge = nil
-        power = nil
-        await check()
+        asked = [:]
+        do { try await connection.uninstall() } catch { asked[.helper] = error.localizedDescription }
+        await found(await connection.version())
         // The helper undoes its limit before the password is asked for, so a
-        // cancelled removal has to put it back.
-        if isReady, let settings { await refresh { self.charge = try await self.connection.setCharge(settings) } }
+        // cancelled removal has to put it back. Not over one set elsewhere.
+        if isReady, let before, !before.hasYielded, let settings = before.settings {
+            await refresh(.charge) { self.charge = try await self.connection.setCharge(settings) }
+        }
     }
 
     // MARK: fan
@@ -93,12 +138,16 @@ final class HelperModel: ObservableObject {
     func setFan(_ command: FanCommand) async {
         guard isReady else { return }
         if command == .automatic { release() } else { hold(command) }
-        await act { self.fan = try await self.connection.setFan(command) }
+        await act(.fan) { self.fan = try await self.connection.setFan(command) }
     }
 
     func refreshFan() async {
         guard isReady else { return }
-        await refresh { self.fan = try await self.connection.fanStatus() }
+        await refresh(.fan) {
+            do { self.fan = try await self.connection.fanStatus() } catch HelperLink.Failure.refused(HelperContract.noFan) {
+                self.fan = nil
+            }
+        }
     }
 
     private func hold(_ command: FanCommand) {
@@ -123,29 +172,35 @@ final class HelperModel: ObservableObject {
             let status = try await connection.setFan(command)
             guard held == command else { return }
             fan = status
+            asked[.fan] = nil
+            polled[.fan] = nil
             // The helper gave up on purpose; asking again would fight whoever
             // took the fan.
             if status.note == .takenByAnotherProgram { release() }
         } catch {
-            problem = error.localizedDescription
+            guard held == command else { return }
+            polled[.fan] = error.localizedDescription
         }
     }
 
     // MARK: charge
 
-    func setCharge(_ settings: ChargeSettings) async {
-        guard isReady else { return }
-        await act { self.charge = try await self.connection.setCharge(settings) }
+    /// Why it failed. Nil when it did not.
+    @discardableResult
+    func setCharge(_ settings: ChargeSettings) async -> String? {
+        guard isReady else { return nil }
+        return await act(.charge) { self.charge = try await self.connection.setCharge(settings) }
     }
 
-    func chargeToFullOnce(_ on: Bool) async {
-        guard isReady else { return }
-        await act { self.charge = try await self.connection.chargeToFullOnce(on) }
+    @discardableResult
+    func chargeToFullOnce(_ on: Bool) async -> String? {
+        guard isReady else { return nil }
+        return await act(.charge) { self.charge = try await self.connection.chargeToFullOnce(on) }
     }
 
     func refreshCharge() async {
         guard isReady else { return }
-        await refresh { self.charge = try await self.connection.chargeStatus() }
+        await refresh(.charge) { self.charge = try await self.connection.chargeStatus() }
     }
 
     // MARK: power
@@ -153,7 +208,7 @@ final class HelperModel: ObservableObject {
     /// Only while something shows it: the helper measures nothing otherwise.
     func refreshPower() async {
         guard isReady else { return }
-        await refresh {
+        await refresh(.power) {
             do { self.power = try await self.connection.powerReport() } catch {
                 self.power = nil    // an old report must not pass for a new one
                 throw error
@@ -164,25 +219,32 @@ final class HelperModel: ObservableObject {
     func forgetPower() { power = nil }
 
     /// Something the user asked for: starts with a clean slate.
-    private func act(_ work: () async throws -> Void) async {
-        problem = nil
-        await refresh(work)
+    @discardableResult
+    private func act(_ errand: Errand, _ work: () async throws -> Void) async -> String? {
+        asked = [:]
+        guard let error = await attempt(work) else {
+            polled[errand] = nil
+            return nil
+        }
+        asked[errand] = error
+        return error
     }
 
     /// Something done in the background. Its success does not wipe out a
     /// message the user may not have read yet.
-    private func refresh(_ work: () async throws -> Void) async {
+    private func refresh(_ errand: Errand, _ work: () async throws -> Void) async {
+        let error = await attempt(work)
+        if polled[errand] != error { polled[errand] = error }
+    }
+
+    private func attempt(_ work: () async throws -> Void) async -> String? {
         do {
             try await work()
+            return nil
         } catch {
-            problem = error.localizedDescription
             // It may have been removed behind the app's back.
-            guard state == .ready, await connection.version() == nil else { return }
-            state = .missing
-            release()
-            fan = nil
-            charge = nil
-            power = nil
+            if state == .ready, await connection.version() == nil, state == .ready { await found(nil) }
+            return error.localizedDescription
         }
     }
 }

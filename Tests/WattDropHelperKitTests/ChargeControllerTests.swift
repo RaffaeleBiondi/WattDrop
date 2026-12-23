@@ -42,7 +42,11 @@ private final class FakeBattery: ChargeReadingSource {
 private final class FakeStore: ChargeStoring {
     var record: ChargeRecord?
     var fails = false
-    func load() -> ChargeRecord? { record }
+    var isUnreadable = false
+    func load() throws -> ChargeRecord? {
+        if isUnreadable { throw ChargeError.noRecord }
+        return record
+    }
     func save(_ record: ChargeRecord) throws {
         if fails { throw ChargeError.noRecord }
         self.record = record
@@ -337,14 +341,17 @@ final class ChargeControllerTests: XCTestCase {
 
     // MARK: a full charge
 
-    func testFullOnceEndsWhenFull() throws {
+    func testFullOnceStaysFullUntilUnplugged() throws {
         _ = try controller.apply(ChargeDefaults.standard)
         XCTAssertEqual(try controller.chargeToFullOnce(true).activity, .chargingToFullOnce)
         for percent in 81...99 { XCTAssertEqual(at(percent, charging: true).activity, .chargingToFullOnce) }
-        XCTAssertEqual(limit.writes, [100])
         XCTAssertEqual(watch.looks, [])
-        XCTAssertEqual(at(100).activity, .drainingToLimit)
+        // Not straight back down: it is wanted full when the cable comes out.
+        for percent in [100, 100, 99, 100] { XCTAssertEqual(at(percent).activity, .fullOnce) }
+        XCTAssertEqual(limit.writes, [100])
+        at(99, cable: false)
         XCTAssertEqual(limit.writes, [100, 80])
+        XCTAssertEqual(at(99).activity, .drainingToLimit)
     }
 
     func testFullOnceEndsWithTheCable() throws {
@@ -370,6 +377,8 @@ final class ChargeControllerTests: XCTestCase {
         _ = try controller.chargeToFullOnce(true)
         XCTAssertEqual(limit.limit, 100)
         at(100)
+        XCTAssertEqual(limit.limit, 100)
+        at(100, cable: false)
         XCTAssertEqual(limit.limit, 80)
         at(100)
         XCTAssertNil(store.record)
@@ -574,6 +583,137 @@ final class ChargeControllerTests: XCTestCase {
     func testNoBattery() {
         battery.reading = nil
         XCTAssertThrowsError(try controller.apply(settings(60)))
+    }
+
+    /// A preference that macOS did not notice must not leave the battery at the
+    /// level of a pause for good.
+    func testALostRequestIsRepeatedNowAndThen() throws {
+        battery.reading?.percent = 50
+        _ = try controller.apply(settings(80, heat: 35))
+        at(50, charging: true, celsius: 38)
+        limit.isObeying = false
+        at(50, celsius: 30, after: 400)
+        XCTAssertEqual(limit.writes, [50, 80])
+        for _ in 0..<120 { at(50) }
+        XCTAssertNotNil(controller.status().problem)
+        XCTAssertLessThanOrEqual(limit.writes.count, 2 + 13, "an hour of trying")
+        limit.isObeying = true
+        for _ in 0..<12 { at(50) }
+        XCTAssertEqual(limit.limit, 80)
+        XCTAssertNil(controller.status().problem)
+    }
+
+    func testOneLowReadingDoesNotDrain() throws {
+        _ = try controller.apply(ChargeDefaults.standard)
+        at(80)
+        at(72)
+        for _ in 0..<5 { at(80) }
+        XCTAssertEqual(limit.limit, 80)
+        at(75)
+        at(78)
+        XCTAssertEqual(limit.limit, 78)
+    }
+
+    func testAnUnconfirmedCalibrationReturnsToTheLimit() throws {
+        _ = try controller.apply(ChargeDefaults.standard)
+        at(75)
+        for percent in 76...100 { at(percent, charging: true); watch.finish(false) }
+        at(100)
+        XCTAssertEqual(limit.limit, 80)
+    }
+
+    func testAWrongReadingWhileHotDoesNotDrain() throws {
+        battery.reading?.percent = 70
+        _ = try controller.apply(settings(80, heat: 35))
+        at(1, charging: true, celsius: 36)
+        for _ in 0..<5 { at(70, celsius: 36) }
+        XCTAssertEqual(limit.limit, 70)
+        XCTAssertEqual(controller.status().activity, .pausedForHeat)
+    }
+
+    func testEndingLeavesTheChosenLimit() throws {
+        battery.reading?.percent = 50
+        _ = try controller.apply(settings(80, heat: 35))
+        at(50, charging: true, celsius: 38)
+        XCTAssertEqual(limit.limit, 50)
+        controller.willEnd()
+        XCTAssertEqual(limit.limit, 80)
+        XCTAssertNotNil(store.record)
+
+        battery.reading?.percent = 80
+        controller = make()
+        _ = try controller.apply(ChargeDefaults.standard)
+        at(75)
+        XCTAssertEqual(limit.limit, 75)
+        controller.willEnd()
+        XCTAssertEqual(limit.limit, 80)
+        // And the next helper goes on where this one was.
+        controller = make()
+        at(75)
+        XCTAssertEqual(limit.limit, 75)
+    }
+
+    func testEndingAfterAFailedRestoreTriesTheOriginalAgain() throws {
+        limit.limit = 90
+        _ = try controller.apply(ChargeDefaults.standard)
+        at(75)
+        limit.isObeying = false
+        XCTAssertFalse(controller.restoreOriginal())
+        at(73)
+        XCTAssertEqual(limit.writes.last, 90, "not followed any further")
+        limit.isObeying = true
+        controller.willEnd()
+        XCTAssertEqual(limit.limit, 90)
+    }
+
+    func testEndingWithoutAnythingInForceChangesNothing() throws {
+        controller.willEnd()
+        _ = try controller.apply(settings(60))
+        limit.limit = 90
+        controller.willEnd()
+        XCTAssertEqual(limit.writes, [60])
+    }
+
+    func testARecordThatCannotBeReadDoesNotLeaveATemporaryLimit() throws {
+        store.isUnreadable = true
+        limit.limit = 50
+        controller = make()
+        at(50)
+        XCTAssertEqual(limit.limit, 100)
+        at(50)
+        XCTAssertNil(store.record)
+        XCTAssertNil(controller.status().settings)
+        // One that a person can have chosen stays.
+        limit.limit = 85
+        controller = make()
+        at(50)
+        XCTAssertEqual(limit.limit, 85)
+    }
+
+    func testALimitOnlyAProgramCanHaveSetIsNotTheOriginal() throws {
+        limit.limit = 50
+        _ = try controller.apply(settings(80))
+        XCTAssertEqual(controller.status().originalLimit, 100)
+        XCTAssertTrue(controller.restoreOriginal())
+        XCTAssertEqual(limit.limit, 100)
+    }
+
+    /// Set in System Settings since the last look, a moment before.
+    func testAFreshLimitOfSystemSettingsIsRespected() throws {
+        battery.reading?.percent = 50
+        _ = try controller.apply(settings(80, heat: 35))
+        at(50, charging: true, celsius: 38)
+        limit.limit = 100
+        controller.willSleep()
+        XCTAssertEqual(limit.limit, 100)
+        XCTAssertTrue(controller.status().hasYielded)
+
+        controller.didWake()
+        _ = try controller.apply(settings(60))
+        at(50)
+        limit.limit = 95
+        XCTAssertTrue(controller.restoreOriginal())
+        XCTAssertEqual(limit.limit, 95)
     }
 
     func testClockSetBackDoesNotKeepAPauseForever() throws {
