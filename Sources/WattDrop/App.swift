@@ -193,6 +193,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         helper.$fan.map { $0?.limits }.removeDuplicates().receive(on: RunLoop.main).sink { [weak self] limits in
             if let limits { self?.restoreFan(limits) }
         }.store(in: &subscriptions)
+        helper.$charge.map { $0?.settings != nil }.removeDuplicates().sink { isLimited in
+            if isLimited { Settings.shared.requestNotificationsOnce() }
+        }.store(in: &subscriptions)
         Task { await helper.check() }
         markers.check(monitor.snapshot, settings: .shared)
 

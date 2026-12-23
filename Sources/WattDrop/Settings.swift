@@ -138,9 +138,9 @@ final class Settings: ObservableObject {
         requestNotificationsOnce()
     }
 
-    /// Asked the first time a marker is actually moved, so a user who never
-    /// touches them is never prompted.
-    private func requestNotificationsOnce() {
+    /// Asked the first time a marker is moved or a charge limit is in force, so a
+    /// user who never touches either is never prompted.
+    func requestNotificationsOnce() {
         guard !askedForNotifications else { return }
         askedForNotifications = true
         UNUserNotificationCenter.current().requestAuthorization(options: [.alert]) { _, _ in }

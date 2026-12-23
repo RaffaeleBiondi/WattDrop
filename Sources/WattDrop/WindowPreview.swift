@@ -133,26 +133,41 @@ enum WindowPreview {
 
     static func helper(_ state: HelperModel.State) -> HelperModel {
         let isReady = state == .ready
+        let fan = FanStatus(command: .automatic, limits: FanLimits(minimum: 2317, maximum: 6550),
+                            rpm: 2317, hottest: 72)
+        let charge = ChargeStatus(settings: ChargeSettings(limit: 80, resumeBelow: 70),
+                                  activity: .chargingToLimit, registeredLimit: 80)
         return HelperModel(
-            state: state,
-            fan: isReady ? FanStatus(command: .automatic, limits: FanLimits(minimum: 2317, maximum: 6550),
-                                     rpm: 2317, hottest: 72) : nil,
-            charge: isReady ? ChargeStatus(settings: ChargeSettings(limit: 80), activity: .chargingToLimit,
-                                           registeredLimit: 80) : nil,
+            state: state, fan: isReady ? fan : nil, charge: isReady ? charge : nil,
             power: isReady ? PowerReport(thermalPressure: .nominal) : nil,
-            connection: Nobody())
+            connection: StandIn(isThere: isReady, fan: fan, charge: charge))
     }
 
-    /// Answers nothing, so that a render cannot reach a real helper.
-    private final class Nobody: HelperConnection {
+    /// Always gives the same answers, so that a render cannot reach a real helper.
+    private final class StandIn: HelperConnection {
         private struct Absent: Error {}
-        func version() async -> Int? { nil }
-        func setFan(_ command: FanCommand) async throws -> FanStatus { throw Absent() }
-        func fanStatus() async throws -> FanStatus { throw Absent() }
-        func setCharge(_ settings: ChargeSettings) async throws -> ChargeStatus { throw Absent() }
-        func chargeToFullOnce(_ on: Bool) async throws -> ChargeStatus { throw Absent() }
-        func chargeStatus() async throws -> ChargeStatus { throw Absent() }
-        func powerReport() async throws -> PowerReport { throw Absent() }
+        private let isThere: Bool
+        private let fan: FanStatus
+        private let charge: ChargeStatus
+
+        init(isThere: Bool, fan: FanStatus, charge: ChargeStatus) {
+            self.isThere = isThere
+            self.fan = fan
+            self.charge = charge
+        }
+
+        private func answer<T>(_ value: T) throws -> T {
+            guard isThere else { throw Absent() }
+            return value
+        }
+
+        func version() async -> Int? { isThere ? HelperContract.version : nil }
+        func setFan(_ command: FanCommand) async throws -> FanStatus { try answer(fan) }
+        func fanStatus() async throws -> FanStatus { try answer(fan) }
+        func setCharge(_ settings: ChargeSettings) async throws -> ChargeStatus { try answer(charge) }
+        func chargeToFullOnce(_ on: Bool) async throws -> ChargeStatus { try answer(charge) }
+        func chargeStatus() async throws -> ChargeStatus { try answer(charge) }
+        func powerReport() async throws -> PowerReport { try answer(PowerReport(thermalPressure: .nominal)) }
         func install() async throws { throw Absent() }
         func uninstall() async throws { throw Absent() }
     }

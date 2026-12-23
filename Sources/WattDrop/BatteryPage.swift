@@ -7,7 +7,7 @@ import WattDropKit
 /// Only the helper can set a limit. Without it the page still shows everything
 /// that can be read, and offers to install it.
 struct BatteryPage: View {
-    static let width: CGFloat = 520
+    static let width: CGFloat = 560
     /// Long enough for a second click on a stepper, short enough not to be noticed.
     private static let settling = Duration.milliseconds(400)
     private static let refresh = Duration.seconds(5)
@@ -47,8 +47,6 @@ struct BatteryPage: View {
             healthCard
         }
         .frame(width: Self.width)
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, 20)
         .onChange(of: helper.charge?.settings) {
             // Not from under the pointer: an earlier change may only now be in.
             if !isDragging, !isAsking, pending == nil { reset() }
