@@ -2,12 +2,13 @@ import Foundation
 import WattDropKit
 
 public enum FanError: LocalizedError, Equatable {
-    case noFan, unreadable
+    case noFan, unreadable, noSleepNotice
 
     public var errorDescription: String? {
         switch self {
         case .noFan: return "This Mac has no fan that WattDrop can control."
         case .unreadable: return "The fan's speed could not be read."
+        case .noSleepNotice: return "macOS does not say when the Mac goes to sleep, so the fan is left to it."
         }
     }
 }
@@ -56,6 +57,8 @@ public final class FanController {
 
     private var command = FanCommand.automatic
     private var holder = Holder.apple
+    /// Until then nobody knows whose the fan is.
+    private var hasStarted = false
     private var note: FanStatus.Note?
     private var leaseEnds: TimeInterval = 0
     private var refused: (command: FanCommand, until: TimeInterval)?
@@ -93,6 +96,7 @@ public final class FanController {
     /// A helper that crashed or was killed left the fan as it was, so the first
     /// thing a new one does is give it back.
     public func start() {
+        hasStarted = true
         giveBack()
     }
 
@@ -139,7 +143,7 @@ public final class FanController {
     @discardableResult
     public func release() -> Bool {
         end(nil)
-        if holder == .returning { giveBack() }
+        if holder == .returning || !hasStarted { giveBack() }
         return holder == .apple
     }
 
@@ -310,7 +314,8 @@ public final class FanController {
     }
 
     /// Hands every fan to Apple and reads it back. What does not work here is
-    /// tried again at each tick.
+    /// tried again at each tick. A fan that stays held in the meantime runs at
+    /// full speed, because nothing adjusts it any more.
     @discardableResult
     private func giveBack() -> Bool {
         holder = .returning
@@ -323,6 +328,9 @@ public final class FanController {
                 holder = .apple
                 return true
             }
+        }
+        for fan in fans where sensors.mode(fan: fan.index) != 0 && sensors.target(fan: fan.index) != fan.limits.maximum {
+            _ = writer.setTarget(fan.limits.maximum, fan: fan.index)
         }
         return false
     }

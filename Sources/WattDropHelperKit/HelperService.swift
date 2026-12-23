@@ -37,9 +37,17 @@ public final class HelperService: NSObject, NSXPCListenerDelegate {
     static let mostWaiting = 32
 
     private let queue: DispatchQueue
+    /// Asking who may give orders goes to the directory service, which can be
+    /// slow, and the fan must not wait for that. Serial, so that requests keep
+    /// their order.
+    private let doorQueue = DispatchQueue(label: HelperContract.label + ".door", qos: .userInitiated)
     private let chargeQueue = DispatchQueue(label: HelperContract.label + ".charge", qos: .userInitiated)
     private let powerQueue = DispatchQueue(label: HelperContract.label + ".measuring", qos: .userInitiated)
-    private let fan: FanController
+    /// Nil until the SMC has said which fans there are. One of them may still be
+    /// held from before, so this is asked again until it is known.
+    private var fan: FanController?
+    private let findFan: () -> FanController?
+    private var search: DispatchSourceTimer?
     private let charge: ChargeControlling
     private let power: PowerReporting
     private let admits: (uid_t) -> Bool
@@ -52,6 +60,7 @@ public final class HelperService: NSObject, NSXPCListenerDelegate {
     private var watchdog: Watchdog?
     private var powerStop: DispatchWorkItem?
     private var sleep: SleepWatcher?
+    private var needsSleepNotice = false
     private let lock = NSLock()
     private var waiting: [ObjectIdentifier: Int] = [:]
 
@@ -60,18 +69,21 @@ public final class HelperService: NSObject, NSXPCListenerDelegate {
     ///
     /// `lastResort` gives the fan back by another way, without this queue, when
     /// the helper is about to end and the usual way has failed.
-    public convenience init(queue: DispatchQueue, fan: FanController, charge: ChargeControlling,
+    ///
+    /// `findFan` returns nil while the SMC does not answer, which is not the same
+    /// as a Mac without a fan.
+    public convenience init(queue: DispatchQueue, findFan: @escaping () -> FanController?, charge: ChargeControlling,
                             power: PowerReporting, lastResort: @escaping () -> Void) {
-        self.init(queue: queue, fan: fan, charge: charge, power: power, lastResort: lastResort,
+        self.init(queue: queue, findFan: findFan, charge: charge, power: power, lastResort: lastResort,
                   admits: ClientCheck.admits, hung: { _exit(EX_TEMPFAIL) })
     }
 
-    init(queue: DispatchQueue, fan: FanController, charge: ChargeControlling, power: PowerReporting,
+    init(queue: DispatchQueue, findFan: @escaping () -> FanController?, charge: ChargeControlling, power: PowerReporting,
          lastResort: @escaping () -> Void = {}, admits: @escaping (uid_t) -> Bool, hung: @escaping () -> Void,
          tickEvery: TimeInterval = FanController.interval,
          longestSilence: TimeInterval = HelperService.longestSilence) {
         self.queue = queue
-        self.fan = fan
+        self.findFan = findFan
         self.charge = charge
         self.power = power
         self.admits = admits
@@ -84,15 +96,41 @@ public final class HelperService: NSObject, NSXPCListenerDelegate {
     /// Gives the fan back, whatever an earlier helper left behind, and only then
     /// starts to listen.
     public func run(on listener: NSXPCListener) {
-        queue.sync {
-            fan.start()
-            keepTicking()
-        }
+        queue.sync { look() }
         listener.delegate = self
         listener.resume()
     }
 
+    private func look() {
+        guard fan == nil else { return }
+        watched {
+            fan = findFan()
+            fan?.start()
+        }
+        guard fan == nil else {
+            search?.cancel()
+            search = nil
+            return
+        }
+        guard search == nil else { return }
+        let timer = DispatchSource.makeTimerSource(queue: queue)
+        timer.schedule(deadline: .now() + tickEvery, repeating: tickEvery, leeway: .milliseconds(100))
+        timer.setEventHandler { [weak self] in self?.look() }
+        search = timer
+        timer.resume()
+    }
+
+    /// Without word of the Mac going to sleep the fan could stay held through
+    /// it, so the fan is not taken then.
     public func watchSleep() {
+        queue.sync {
+            needsSleepNotice = true
+            listenForSleep()
+        }
+    }
+
+    private func listenForSleep() {
+        guard needsSleepNotice, sleep == nil else { return }
         sleep = SleepWatcher(
             queue: DispatchQueue(label: HelperContract.label + ".sleep"),
             onSleep: { [weak self] in self?.willSleep() },
@@ -112,11 +150,11 @@ public final class HelperService: NSObject, NSXPCListenerDelegate {
             let deadline = Date().addingTimeInterval(patience * 0.8)
             // As before sleep: a renewal still on its way must not take the fan
             // again in the last instant.
-            fan.willSleep()
-            returned = fan.release()
-            while !returned, Date() < deadline {
+            fan?.willSleep()
+            returned = fan?.release() ?? false
+            while fan != nil, !returned, Date() < deadline {
                 usleep(100_000)
-                returned = fan.release()
+                returned = fan?.release() ?? false
             }
             done.signal()
         }
@@ -142,10 +180,7 @@ public final class HelperService: NSObject, NSXPCListenerDelegate {
 
     func willSleep() {
         let done = DispatchGroup()
-        queue.async(group: done) { [self] in
-            fan.willSleep()
-            keepTicking()
-        }
+        queue.async(group: done) { [self] in watched { fan?.willSleep() } }
         powerQueue.async { [self] in stopPower() }
         chargeQueue.async(group: done) { [self] in charge.willSleep() }
         // The Mac waits for the answer, and goes to sleep without one in the end.
@@ -153,32 +188,44 @@ public final class HelperService: NSObject, NSXPCListenerDelegate {
     }
 
     func didWake() {
-        queue.async { [self] in fan.didWake() }
+        queue.async { [self] in fan?.didWake() }
         chargeQueue.async { [self] in charge.didWake() }
     }
 
     // MARK: - the timer
 
+    /// Runs something that talks to the SMC. Any such call may never come back,
+    /// also the very one that takes the fan or first gives it back.
+    private func watched<T>(_ work: () throws -> T) rethrows -> T {
+        watch()
+        watchdog?.pat()
+        defer { keepTicking() }
+        return try work()
+    }
+
+    private func watch() {
+        guard watchdog == nil else { return }
+        watchdog = Watchdog(limit: longestSilence) { [weak self, hung] in
+            self?.tryLastResort()
+            hung()
+        }
+    }
+
     /// Runs the timer while the fan needs it, and only then.
     private func keepTicking() {
-        guard fan.needsTicking else {
+        guard let fan, fan.needsTicking else {
             ticking?.cancel()
             ticking = nil
             watchdog = nil
             return
         }
+        watch()
         guard ticking == nil else { return }
-        watchdog = Watchdog(limit: longestSilence) { [weak self, hung] in
-            self?.tryLastResort()
-            hung()
-        }
         let timer = DispatchSource.makeTimerSource(queue: queue)
         timer.schedule(deadline: .now() + tickEvery, repeating: tickEvery, leeway: .milliseconds(100))
         timer.setEventHandler { [weak self] in
             guard let self else { return }
-            watchdog?.pat()
-            fan.tick()
-            keepTicking()
+            watched { self.fan?.tick() }
         }
         ticking = timer
         timer.resume()
@@ -212,16 +259,20 @@ public final class HelperService: NSObject, NSXPCListenerDelegate {
         }
         let queue = queue(for: part)
         guard enter(queue) else { return reply(nil, Refusal.tooMany.errorDescription) }
-        queue.async { [self] in
-            defer { leave(queue) }
-            do {
-                // Asked again each time: with fast user switching, somebody else
-                // may be at the screen since the connection was made.
-                guard admits(user) else { throw Refusal.notAtTheScreen }
-                let answer = try work(self)
-                reply(try JSONEncoder().encode(answer), nil)
-            } catch {
-                reply(nil, error.localizedDescription)
+        doorQueue.async { [self] in
+            // Asked again each time: with fast user switching, somebody else
+            // may be at the screen since the connection was made.
+            guard admits(user) else {
+                leave(queue)
+                return reply(nil, Refusal.notAtTheScreen.errorDescription)
+            }
+            queue.async { [self] in
+                defer { leave(queue) }
+                do {
+                    reply(try JSONEncoder().encode(work(self)), nil)
+                } catch {
+                    reply(nil, error.localizedDescription)
+                }
             }
         }
     }
@@ -250,11 +301,16 @@ public final class HelperService: NSObject, NSXPCListenerDelegate {
     }
 
     fileprivate func setFan(_ command: FanCommand) throws -> FanStatus {
-        defer { keepTicking() }
-        return try fan.apply(command)
+        guard let fan else { throw FanError.unreadable }
+        listenForSleep()
+        guard command == .automatic || !needsSleepNotice || sleep != nil else { throw FanError.noSleepNotice }
+        return try watched { try fan.apply(command) }
     }
 
-    fileprivate func fanStatus() throws -> FanStatus { try fan.status() }
+    fileprivate func fanStatus() throws -> FanStatus {
+        guard let fan else { throw FanError.unreadable }
+        return try watched { try fan.status() }
+    }
     fileprivate func setCharge(_ settings: ChargeSettings) throws -> ChargeStatus { try charge.apply(settings) }
     fileprivate func chargeToFullOnce(_ on: Bool) throws -> ChargeStatus { try charge.chargeToFullOnce(on) }
     fileprivate func chargeStatus() -> ChargeStatus { charge.status() }
@@ -268,15 +324,16 @@ public final class HelperService: NSObject, NSXPCListenerDelegate {
     }
 
     fileprivate func prepareForRemoval(_ user: uid_t, _ reply: @escaping (Bool) -> Void) {
-        queue.async { [self] in
+        doorQueue.async { [self] in
             guard admits(user) else { return reply(false) }
-            let fanReturned = fan.release()
-            keepTicking()
-            powerQueue.async { [self] in stopPower() }
-            // Not short-circuited: one failing is no reason to skip the other.
-            chargeQueue.async { [self] in
-                let limitRestored = charge.restoreOriginal()
-                reply(fanReturned && limitRestored)
+            queue.async { [self] in
+                let fanReturned = watched { fan?.release() ?? false }
+                powerQueue.async { [self] in stopPower() }
+                // Not short-circuited: one failing is no reason to skip the other.
+                chargeQueue.async { [self] in
+                    let limitRestored = charge.restoreOriginal()
+                    reply(fanReturned && limitRestored)
+                }
             }
         }
     }

@@ -12,8 +12,8 @@ guard getuid() == 0 else {
 extension ChargeController: ChargeControlling {}
 extension PowerReporter: PowerReporting {}
 
-/// Reads nothing. For a Mac whose SMC does not answer: it has no fans to
-/// control, but the rest of the helper is still of use.
+/// Reads nothing. For a machine without an SMC, such as a virtual one: the rest
+/// of the helper is still of use.
 final class NoSensors: FanSensing {
     func hottest() -> Double? { nil }
     func rpm(fan: Int) -> Double? { nil }
@@ -26,32 +26,40 @@ final class NoWriter: FanWriting {
     func setTarget(_ rpm: Double, fan: Int) -> Bool { false }
 }
 
-/// The fans found, for `giveBackAnyway`.
+/// The fans found, for `giveBackAnyway`, which runs on another thread.
+let fansLock = NSLock()
 var fansFound: [Fan] = []
 
-/// launchd starts this early at boot, when the SMC may not answer yet.
-func makeFanController() -> FanController {
-    for attempt in 0..<10 {
+/// Nil while the SMC does not answer: launchd starts this early at boot, and an
+/// earlier helper may have ended because the SMC was stuck. That one may have
+/// left the fan held, so only a clear answer counts as a Mac without fans.
+func findFanController() -> FanController? {
+    for attempt in 0..<4 {
         if attempt > 0 { usleep(500_000) }
-        if let reader = SMCReader(), let fans = SMCFanSensors.fans(reader), let writer = SMCWriter(fans: fans) {
-            fansFound = fans
+        guard let reader = SMCReader() else {
+            guard SMCFanSensors.isMissing else { continue }
+            return FanController(fans: [], sensors: NoSensors(), writer: NoWriter())
+        }
+        if let fans = SMCFanSensors.fans(reader), let writer = SMCWriter(fans: fans) {
+            fansLock.withLock { fansFound = fans }
             return FanController(fans: fans, sensors: SMCFanSensors(reader: reader), writer: writer,
                                  isAwake: MacPower.isFullyAwake)
         }
     }
-    return FanController(fans: [], sensors: NoSensors(), writer: NoWriter())
+    return nil
 }
 
 /// Over a connection of its own, in case the usual one is what is stuck.
 func giveBackAnyway() {
-    guard let writer = SMCWriter(fans: fansFound) else { return }
-    for fan in fansFound { _ = writer.setManual(false, fan: fan.index) }
+    let fans = fansLock.withLock { fansFound }
+    guard let writer = SMCWriter(fans: fans) else { return }
+    for fan in fans { _ = writer.setManual(false, fan: fan.index) }
 }
 
 let queue = DispatchQueue(label: HelperContract.label, qos: .userInitiated)
 let limit = SystemChargeLimit()
 let charge = ChargeController(limiter: limit)
-let service = HelperService(queue: queue, fan: makeFanController(), charge: charge, power: PowerReporter(),
+let service = HelperService(queue: queue, findFan: findFanController, charge: charge, power: PowerReporter(),
                             lastResort: giveBackAnyway)
 
 // Before anything can take the fan, so that there is no moment in which a

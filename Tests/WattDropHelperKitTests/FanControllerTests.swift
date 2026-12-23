@@ -296,6 +296,29 @@ final class FanControllerTests: XCTestCase {
         XCTAssertNil(try fan.status().note)
     }
 
+    /// Nothing adjusts it any more, so it must not stay at a slow speed.
+    func testAFanThatCannotBeGivenBackRunsAtFullSpeed() throws {
+        let mac = FakeFans(rpm: 2317), fan = make(mac)
+        _ = try fan.apply(.fixed(rpm: 2317))
+        mac.ignoresModes = true
+        _ = try fan.apply(.automatic)
+        XCTAssertEqual(mac.modes, [1])
+        XCTAssertEqual(mac.targets, [6550])
+        let count = mac.speeds.count
+        try run(fan, mac, seconds: 60)
+        XCTAssertEqual(mac.speeds.count, count, "written once")
+        mac.ignoresModes = false
+        try run(fan, mac, seconds: 2)
+        XCTAssertEqual(mac.modes, [0])
+    }
+
+    func testEndingBeforeStartingDoesNotTakeTheFanForApples() {
+        let mac = FakeFans(), fan = make(mac)
+        mac.modes = [1]
+        XCTAssertTrue(fan.release())
+        XCTAssertEqual(mac.modes, [0])
+    }
+
     /// Unreadable is not the same as Apple's.
     func testAnUnreadableModeIsNotTakenForGivenBack() throws {
         let mac = FakeFans(), fan = make(mac)
@@ -476,6 +499,7 @@ final class FanControllerTests: XCTestCase {
         var other = FakeKeys()
         other.values["F0md"] = nil
         XCTAssertEqual(SMCFanSensors.fans(other), [], "a Mac with other keys")
+        XCTAssertEqual(SMCFanSensors.fans(FakeKeys(values: [:])), [], "a Mac without a fan")
     }
 
     // MARK: how many fans
@@ -508,13 +532,44 @@ final class FanControllerTests: XCTestCase {
 }
 
 final class ChipTemperatureTests: XCTestCase {
+    private var chip = ChipTemperature()
+
+    private func hottest(cpu: [Double?], gpu: [Double?] = []) -> Double? {
+        chip.hottest(of: cpu.map { (.cpu, $0) } + gpu.map { (.gpu, $0) })
+    }
+
     func testTheHottestThatMakesSense() {
-        XCTAssertEqual(ChipTemperature.hottest(of: [0, 71, 250, -40, 82.5, .nan]), 82.5)
+        XCTAssertEqual(hottest(cpu: [0, 71, 250, -40, 82.5, .nan], gpu: [60]), 82.5)
+        XCTAssertEqual(hottest(cpu: [50, 51], gpu: [88]), 88)
     }
 
     func testOneSensorIsNotEnough() {
-        XCTAssertNil(ChipTemperature.hottest(of: [70]))
-        XCTAssertNil(ChipTemperature.hottest(of: [70, 0, 131]))
-        XCTAssertNil(ChipTemperature.hottest(of: []))
+        XCTAssertNil(hottest(cpu: [70]))
+        XCTAssertNil(hottest(cpu: [70, 0, 131]))
+        XCTAssertNil(hottest(cpu: []))
+    }
+
+    /// The fan must not follow a cool GPU while nobody knows about the cores.
+    func testCoresWithoutATemperatureAreNotReplacedByTheGPU() {
+        XCTAssertNil(hottest(cpu: [0, 0, 200], gpu: [48, 49]))
+        XCTAssertNil(hottest(cpu: [nil, nil], gpu: [48, 49]))
+    }
+
+    func testAPartThatStopsAnsweringIsMissed() {
+        XCTAssertEqual(hottest(cpu: [60, 61], gpu: [90, 91]), 91)
+        XCTAssertNil(hottest(cpu: [60, 61], gpu: [nil, nil]))
+        XCTAssertEqual(hottest(cpu: [60, 61], gpu: [0, 0]), 61, "asleep is not silent")
+        XCTAssertEqual(hottest(cpu: [60, nil], gpu: [nil, 90]), 90, "some still answer")
+    }
+
+    /// Not every chip calls its fastest cores Tp.
+    func testWhichKeysCount() {
+        let m3 = TemperatureCatalog(chip: "Apple M3", coreLevels: ["Performance", "Efficiency"])
+        XCTAssertEqual(ChipTemperature.part(of: "Tf04", in: m3), .cpu)
+        XCTAssertEqual(ChipTemperature.part(of: "Tf14", in: m3), .gpu)
+        let unknown = TemperatureCatalog(chip: "Apple M9 Max", coreLevels: [])
+        XCTAssertEqual(ChipTemperature.part(of: "Tp77", in: unknown), .cpu)
+        XCTAssertEqual(ChipTemperature.part(of: "Tg77", in: unknown), .gpu)
+        for key in ["TB0T", "TVC0", "Tf04", "F0Tg"] { XCTAssertNil(ChipTemperature.part(of: key, in: unknown), key) }
     }
 }

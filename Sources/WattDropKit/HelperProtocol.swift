@@ -5,7 +5,7 @@ public enum HelperContract {
     public static let label = "io.github.raffaelebiondi.wattdrop.helper"
     /// Raised whenever the helper's code changes. An installed helper with
     /// another version is replaced, which takes the password again.
-    public static let version = 1
+    public static let version = 2
     /// How long a fan command holds without being renewed. The app renews it
     /// every `renewal` seconds, so one that quits, hangs or crashes gives the
     /// fan back to Apple.

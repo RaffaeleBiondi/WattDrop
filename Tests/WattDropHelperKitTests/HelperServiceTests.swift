@@ -47,10 +47,11 @@ final class HelperServiceTests: XCTestCase {
     private var admitted = true
     private var lastResorts = 0
 
-    private func start(hung: @escaping () -> Void = {}, tickEvery: TimeInterval = 2, longestSilence: TimeInterval = 20) {
+    private func start(hung: @escaping () -> Void = {}, tickEvery: TimeInterval = 2, longestSilence: TimeInterval = 20,
+                       writer: FanWriting? = nil, findable: @escaping () -> Bool = { true }) {
         let fan = FanController(fans: [Fan(index: 0, limits: FanLimits(minimum: 2317, maximum: 6550)!)],
-                                sensors: mac, writer: mac)
-        service = HelperService(queue: queue, fan: fan, charge: charge, power: power,
+                                sensors: mac, writer: writer ?? mac)
+        service = HelperService(queue: queue, findFan: { findable() ? fan : nil }, charge: charge, power: power,
                                 lastResort: { [unowned self] in lock.withLock { lastResorts += 1 } },
                                 admits: { [unowned self] _ in lock.withLock { admitted } },
                                 hung: hung, tickEvery: tickEvery, longestSilence: longestSilence)
@@ -202,6 +203,41 @@ final class HelperServiceTests: XCTestCase {
         _ = try await setFan(.fixed(rpm: 3000))
         queue.async { Thread.sleep(forTimeInterval: 1.2) }
         await fulfillment(of: [gaveUp], timeout: 3)
+    }
+
+    /// Accepts the mode, and then never comes back.
+    private final class HangingWriter: FanWriting {
+        let mac: FakeFans, gate = DispatchSemaphore(value: 0)
+        init(_ mac: FakeFans) { self.mac = mac }
+        func setManual(_ manual: Bool, fan: Int) -> Bool { mac.setManual(manual, fan: fan) }
+        func setTarget(_ rpm: Double, fan: Int) -> Bool { gate.wait(); return false }
+    }
+
+    func testAHangWhileTakingTheFanIsNoticed() async throws {
+        let gaveUp = expectation(description: "gave up")
+        gaveUp.assertForOverFulfill = false
+        let writer = HangingWriter(mac)
+        start(hung: { gaveUp.fulfill() }, tickEvery: 0.05, longestSilence: 0.4, writer: writer)
+        let asked = Task { try? await setFan(.fixed(rpm: 3000)) }
+        await fulfillment(of: [gaveUp], timeout: 3)
+        XCTAssertEqual(mac.modes, [1], "it was held")
+        XCTAssertGreaterThan(lock.withLock { lastResorts }, 0)
+        for _ in 0..<10 { writer.gate.signal() }
+        _ = await asked.value
+    }
+
+    /// The SMC may be what ended the last helper, and still be silent.
+    func testAFanThatIsFoundLateIsStillGivenBack() async throws {
+        mac.modes = [1]
+        var answers = false
+        start(tickEvery: 0.05, findable: { [unowned self] in lock.withLock { answers } })
+        XCTAssertEqual(mac.modes, [1])
+        await assertFails(.refused(FanError.unreadable.localizedDescription)) { try await setFan(.fixed(rpm: 3000)) }
+        XCTAssertFalse(service.shutDown(within: 0.3), "nobody knows whose the fan is")
+        lock.withLock { answers = true }
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertEqual(queue.sync { mac.modes }, [0])
+        _ = try await setFan(.automatic)
     }
 
     func testABusyButLivingHelperDoesNotGiveUp() async throws {
