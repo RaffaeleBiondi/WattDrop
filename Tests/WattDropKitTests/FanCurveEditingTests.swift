@@ -363,4 +363,15 @@ final class FanCurveEditingTests: XCTestCase {
             XCTAssertTrue(zip(moved.points, moved.points.dropFirst()).allSatisfy { $1.celsius - $0.celsius >= 1 })
         }
     }
+
+    /// The panel's two buttons, next to a window that knows more.
+    func testFullSpeedAndBackKeepsTheCurve() {
+        let limits = FanLimits(minimum: 2000, maximum: 6000)!
+        let mine = FanPreferences(mode: .curve, fixedRPM: 3000, curve: .standard(limits))
+        let full = mine.atFullSpeed(true, for: limits)
+        XCTAssertEqual(full.command(for: limits), .fixed(rpm: 6000))
+        let back = full.atFullSpeed(false, for: limits)
+        XCTAssertEqual(back.command(for: limits), .automatic)
+        XCTAssertEqual(back.curve, mine.curve)
+    }
 }

@@ -5,7 +5,7 @@ final class ChargeDraftTests: XCTestCase {
     func testFirstTimeOnAsksForTheStandardRange() {
         var draft = ChargeDraft(nil)
         XCTAssertFalse(draft.isLimited)
-        XCTAssertEqual(draft.settings, ChargeSettings(limit: 100))
+        XCTAssertEqual(draft.settings, .macOSOwn()!)
         draft.isLimited = true
         XCTAssertEqual(draft.settings, ChargeSettings(limit: 80, resumeBelow: 70))
         XCTAssertEqual(draft.settings, ChargeDefaults.standard)
@@ -16,7 +16,7 @@ final class ChargeDraftTests: XCTestCase {
         var draft = ChargeDraft(mine)
         XCTAssertEqual(draft.settings, mine)
         draft.isLimited = false
-        XCTAssertEqual(draft.settings, ChargeSettings(limit: 100, heatLimit: 38))
+        XCTAssertEqual(draft.settings, .macOSOwn(heatLimit: 38)!)
         draft = ChargeDraft(draft.settings, last: mine)
         XCTAssertFalse(draft.isLimited)
         draft.isLimited = true
@@ -51,12 +51,20 @@ final class ChargeDraftTests: XCTestCase {
 
     func testStartsDraining() {
         var draft = ChargeDraft(ChargeDefaults.standard)
-        XCTAssertTrue(draft.startsDraining(from: 81, registered: 100))
-        XCTAssertTrue(draft.startsDraining(from: 81, registered: nil))
-        XCTAssertFalse(draft.startsDraining(from: 81, registered: 80), "it is on its way down already")
-        XCTAssertFalse(draft.startsDraining(from: 80, registered: 100))
+        func status(_ registered: Int?, original: Int? = nil, hasYielded: Bool = false) -> ChargeStatus {
+            ChargeStatus(settings: ChargeDefaults.standard, activity: .atLimit, registeredLimit: registered,
+                         hasYielded: hasYielded, originalLimit: original)
+        }
+        XCTAssertTrue(draft.startsDraining(from: 81, status: status(100)))
+        XCTAssertTrue(draft.startsDraining(from: 81, status: nil))
+        XCTAssertFalse(draft.startsDraining(from: 81, status: status(80)), "it is on its way down already")
+        XCTAssertFalse(draft.startsDraining(from: 80, status: status(100)))
+        // Off, it is macOS's own limit that counts.
         draft.isLimited = false
-        XCTAssertFalse(draft.startsDraining(from: 100, registered: 100))
+        XCTAssertFalse(draft.startsDraining(from: 100, status: status(100)))
+        XCTAssertTrue(draft.startsDraining(from: 95, status: status(95, original: 80)))
+        XCTAssertFalse(draft.startsDraining(from: 60, status: status(60, original: 80)))
+        XCTAssertFalse(draft.startsDraining(from: 95, status: status(90, original: 80, hasYielded: true)))
     }
 
     func testEveryActivityHasWords() {
@@ -73,25 +81,45 @@ final class ChargeDraftTests: XCTestCase {
     func testALimitOfMacOSsOwnIsNotCalledNone() {
         let status = ChargeStatus(settings: nil, activity: .unlimited, registeredLimit: 80)
         XCTAssertEqual(ChargeWords.title(status, isCharging: false), "macOS holds a limit of 80%")
-        let none = ChargeStatus(settings: ChargeSettings(limit: 100), activity: .unlimited, registeredLimit: 100)
+        let none = ChargeStatus(settings: .macOSOwn(heatLimit: 35), activity: .unlimited, registeredLimit: 100)
         XCTAssertEqual(ChargeWords.title(none, isCharging: false), "No limit")
     }
 
     func testTheHeatPauseAloneKeepsMacOSsOwnLimit() {
         var draft = ChargeDraft(nil)
         draft.pausesForHeat = true
-        XCTAssertEqual(draft.settings(over: 80), ChargeSettings(limit: 80, heatLimit: 35))
-        XCTAssertEqual(draft.settings(over: nil).limit, 100)
+        XCTAssertEqual(draft.settings, .macOSOwn(heatLimit: 35)!)
+        let status = ChargeStatus(settings: draft.settings, activity: .pausedForHeat, registeredLimit: 55, originalLimit: 80)
+        XCTAssertEqual(status.limit, 80)
+        XCTAssertEqual(draft.goal(status), 80)
         draft.isLimited = true
-        XCTAssertEqual(draft.settings(over: 90).limit, 80, "a limit chosen here counts")
+        draft.setLimit(65)
+        XCTAssertEqual(draft.goal(status), 65)
     }
 
     /// Another program raised the limit, so even an unchanged one drains.
     func testMovingOnlyTheLowerEndCanDrainToo() {
         let draft = ChargeDraft(ChargeSettings(limit: 80, resumeBelow: 65))
-        XCTAssertTrue(draft.startsDraining(from: 95, registered: 100))
-        XCTAssertFalse(draft.startsDraining(from: 95, registered: 80))
-        XCTAssertFalse(draft.startsDraining(from: 79, registered: 79))
+        func status(_ registered: Int) -> ChargeStatus {
+            ChargeStatus(settings: draft.settings, activity: .atLimit, registeredLimit: registered)
+        }
+        XCTAssertTrue(draft.startsDraining(from: 95, status: status(100)))
+        XCTAssertFalse(draft.startsDraining(from: 95, status: status(80)))
+        XCTAssertFalse(draft.startsDraining(from: 79, status: status(79)))
+    }
+
+    /// A slider at the end is a choice: 100% also where macOS has a lower limit.
+    func testALimitOfAHundredIsNotTheSameAsNone() throws {
+        var draft = ChargeDraft(ChargeDefaults.standard)
+        draft.setLimit(100)
+        XCTAssertTrue(ChargeDraft(draft.settings).isLimited)
+        XCTAssertNotEqual(ChargeSettings(limit: 100), .macOSOwn())
+        let copy = try JSONDecoder().decode(ChargeSettings.self, from: JSONEncoder().encode(draft.settings))
+        XCTAssertEqual(copy, draft.settings)
+        // From before there was a difference.
+        let old = try JSONDecoder().decode(ChargeSettings.self, from: Data(#"{"limit":100}"#.utf8))
+        XCTAssertTrue(old.asksForNothing)
+        XCTAssertTrue(try JSONDecoder().decode(ChargeSettings.self, from: Data(#"{"limit":60}"#.utf8)).isLimited)
     }
 
     func testOffersToSetTheLimitAgainOnlyWhenItWasReplaced() {

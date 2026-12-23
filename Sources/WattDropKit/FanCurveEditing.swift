@@ -32,6 +32,11 @@ public struct FanPreferences: Codable, Equatable, Sendable {
         curve?.fitted(to: limits) ?? .standard(limits)
     }
 
+    /// The two choices of the menu-bar panel. The curve is kept for another time.
+    public func atFullSpeed(_ on: Bool, for limits: FanLimits) -> FanPreferences {
+        FanPreferences(mode: on ? .fixed : .automatic, fixedRPM: on ? limits.maximum : fixedRPM, curve: curve)
+    }
+
     /// What to ask of the helper. Nil if that takes limits nobody knows.
     public func command(for limits: FanLimits?) -> FanCommand? {
         switch mode {

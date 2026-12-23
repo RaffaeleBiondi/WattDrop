@@ -99,7 +99,7 @@ struct MainWindow<Battery: View, Fan: View, Temperatures: View>: View {
                         batteryIcon: $settings.showsBatteryIcon, open: settings.openSections,
                         hasHotkey: Hotkey.shared.isRegistered)
         case .general:
-            GeneralPage(helper: helper, theme: $settings.theme, chargeAlerts: $settings.chargeAlerts,
+            GeneralPage(helper: helper, theme: $settings.theme,
                         launchAtLogin: { settings.launchAtLogin },
                         setLaunchAtLogin: { settings.setLaunchAtLogin($0) })
         }

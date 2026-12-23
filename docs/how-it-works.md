@@ -44,7 +44,7 @@ counts as closed. The history has no timer: it stores
 the readings above, so it has a gap wherever the display was asleep.
 
 Cable and charge changes arrive as IOPowerSources notifications in every state,
-so the icon and the marker alerts do not wait for the next read. What can be out
+so the icon does not wait for the next read. What can be out
 of date with both closed is the wattage in the item's tooltip, by up to
 about 20 s. Every timer carries a tolerance, so macOS can fold its wakeups into
 others.
@@ -312,6 +312,11 @@ battery. When the charge climbs past the limit, the helper looks in the system l
 macOS's own message about it. That is how the Battery page can tell it from a limit that is
 not being kept.
 
+**Turning the limit off.** There is only one limit, and WattDrop's takes the place of the
+one in System Settings while it is on. The helper remembers what that was and puts it back
+when you turn the limit off, or remove the helper. After that it has nothing in force, and
+System Settings is in charge again.
+
 If System Settings or another program sets another limit, the helper leaves it alone until
 you set one in WattDrop again.
 
@@ -329,7 +334,7 @@ on the 340 pt panel, and the colours are in
 [`Tone.swift`](Sources/WattDropKit/Tone.swift) with a test for text contrast.
 
 ```bash
-swift test                                  # 586 tests, no hardware needed
+swift test                                  # 593 tests, no hardware needed
 ./build.sh                                  # bundle without installing
 
 .build/release/WattDrop --probe            # current reading, balance check, runtime

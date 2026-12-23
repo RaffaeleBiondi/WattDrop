@@ -69,7 +69,7 @@ Everything the app can show is here, and all its settings.
 | **Power** | draw by app, the hardware breakdown and the thermal state | for the whole CPU, the Neural Engine and system processes |
 | **History** | ten minutes, an hour or a day, and the last stretch on battery | no |
 | **Menu Bar** | what the menu-bar item shows, and the sections of the panel | no |
-| **General** | theme, launch at login, charge alerts and the helper | no |
+| **General** | theme, launch at login and the helper | no |
 
 ### Fan
 
@@ -91,7 +91,8 @@ or crashes. WattDrop takes your setting up again the next time it opens.
 A battery ages faster when it is kept full and hot. The limit is macOS's own, so it stays
 in force while the Mac sleeps and when WattDrop is closed.
 
-- **Limit charging**: anywhere from 20% to 100%.
+- **Limit charging**: anywhere from 20% to 100%. Turned off, macOS gets back the limit it
+  had before, the one in System Settings under Battery.
 - **Keep the charge inside a range**, 70–80% to begin with: small dips are not topped up,
   and charging starts again only below the lower end.
 - **Pause when the battery is hot**, above a temperature you choose. Off by default.
@@ -225,14 +226,16 @@ help, click **Install Again…**
 - **Right-click** it for **Open WattDrop** and **Quit WattDrop**.
 - **In the window** (**Open WattDrop**), the Menu Bar page puts a percentage or watts next to the icon, or a
   battery with the charge level in its place. The General page has a light or dark
-  **Theme**, **Launch at login** and **Charge alerts**.
+  **Theme** and **Launch at login**.
 
 ![The menu bar item: plugged in, on battery, with percentage, with watts](docs/menubar.png)
 
-**Charge alerts** are off by default. They put two markers on the battery bar that
-you can drag, and notify you when the charge crosses one. They never change how
-the Mac charges. While a charge limit is on, the markers stand for the limit and its
-range instead, dragging them changes it, and the alerts are silent.
+With the helper installed, the panel controls two things as well:
+
+- **The bar on the battery** is the charge limit. Drag it to change where charging stops.
+  The dashed line, if you keep the charge inside a range, is where charging starts again,
+  and you can drag that too.
+- **Auto** and **Max** in the **Fan** section, if you have put it in the panel.
 
 ### If it does not appear in the menu bar
 
@@ -272,7 +275,7 @@ says whether the hotkey registered.
 can and cannot tell you, what the app costs to run, and how the code is laid out.
 
 ```bash
-swift test                          # 586 tests, no hardware needed
+swift test                          # 593 tests, no hardware needed
 .build/release/WattDrop --probe     # the current reading, as text
 .build/release/WattDrop --ports     # what every port reads
 ```

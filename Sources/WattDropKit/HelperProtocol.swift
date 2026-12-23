@@ -5,7 +5,7 @@ public enum HelperContract {
     public static let label = "io.github.raffaelebiondi.wattdrop.helper"
     /// Raised whenever the helper's code changes. An installed helper with
     /// another version is replaced, which takes the password again.
-    public static let version = 2
+    public static let version = 3
     /// The helper's words for a Mac without a fan, which is no failure.
     public static let noFan = "This Mac has no fan that WattDrop can control."
     /// How long a fan command holds without being renewed. The app renews it
@@ -87,6 +87,9 @@ public struct ChargeSettings: Codable, Equatable, Sendable {
     /// Smallest distance between `resumeBelow` and `limit`.
     public static let smallestRange = 2
 
+    /// Whether there is a limit of WattDrop's. Without one, macOS goes back to the
+    /// limit it had before, and the other two say nothing.
+    public let isLimited: Bool
     /// Percent. 100 is no limit. Set below the present charge, macOS runs the
     /// Mac off the battery until it gets there, even with the cable in.
     public let limit: Int
@@ -96,31 +99,42 @@ public struct ChargeSettings: Codable, Equatable, Sendable {
     /// Pauses charging above this battery temperature, in Celsius.
     public let heatLimit: Double?
 
-    public init?(limit: Int, resumeBelow: Int? = nil, heatLimit: Double? = nil) {
+    /// No limit of WattDrop's, and perhaps a pause when the battery is hot.
+    public static func macOSOwn(heatLimit: Double? = nil) -> ChargeSettings? {
+        ChargeSettings(limit: 100, heatLimit: heatLimit, isLimited: false)
+    }
+
+    /// Whether this leaves everything to macOS.
+    public var asksForNothing: Bool { !isLimited && heatLimit == nil }
+
+    public init?(limit: Int, resumeBelow: Int? = nil, heatLimit: Double? = nil, isLimited: Bool = true) {
         guard Self.limits.contains(limit) else { return nil }
         if let low = resumeBelow {
             guard low >= Self.limits.lowerBound, low <= limit - Self.smallestRange else { return nil }
         }
         if let heatLimit { guard Self.heatLimits.contains(heatLimit) else { return nil } }
-        self.limit = limit
-        self.resumeBelow = resumeBelow
+        self.isLimited = isLimited
+        self.limit = isLimited ? limit : 100
+        self.resumeBelow = isLimited ? resumeBelow : nil
         self.heatLimit = heatLimit
     }
 
     /// Goes through the same checks as `init`: this arrives over XPC.
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
+        let limit = try c.decode(Int.self, forKey: .limit)
+        let low = try c.decodeIfPresent(Int.self, forKey: .resumeBelow)
         guard let settings = ChargeSettings(
-            limit: try c.decode(Int.self, forKey: .limit),
-            resumeBelow: try c.decodeIfPresent(Int.self, forKey: .resumeBelow),
-            heatLimit: try c.decodeIfPresent(Double.self, forKey: .heatLimit))
+            limit: limit, resumeBelow: low, heatLimit: try c.decodeIfPresent(Double.self, forKey: .heatLimit),
+            // Up to version 2, turning the limit off was kept as a limit of 100.
+            isLimited: try c.decodeIfPresent(Bool.self, forKey: .isLimited) ?? (limit < 100 || low != nil))
         else {
             throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "invalid charge settings"))
         }
         self = settings
     }
 
-    private enum CodingKeys: String, CodingKey { case limit, resumeBelow, heatLimit }
+    private enum CodingKeys: String, CodingKey { case isLimited, limit, resumeBelow, heatLimit }
 }
 
 public struct ChargeStatus: Codable, Equatable, Sendable {
@@ -154,6 +168,13 @@ public struct ChargeStatus: Codable, Equatable, Sendable {
     public var hasYielded: Bool
     /// What removing the helper goes back to. Nil while there is nothing to undo.
     public var originalLimit: Int?
+
+    /// What macOS holds the battery to in the end: the limit chosen here, or its own.
+    public var limit: Int {
+        if hasYielded, let registeredLimit { return registeredLimit }
+        if let settings, settings.isLimited { return settings.limit }
+        return originalLimit ?? registeredLimit ?? 100
+    }
 
     public init(settings: ChargeSettings?, activity: Activity, registeredLimit: Int? = nil,
                 lastCalibration: Date? = nil, problem: String? = nil, hasYielded: Bool = false,

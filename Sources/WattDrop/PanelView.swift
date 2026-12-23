@@ -8,13 +8,10 @@ import SwiftUI
 /// It is as tall as its contents, and the popover follows.
 struct PanelView: View {
     let snapshot: PowerSnapshot
-    var target: Double = 0.80
-    /// Nil draws no dashed marker.
-    var floor: Double? = 0.75
-    var showsMarkers = false
-    /// Whether the handle is the limit the Mac charges to, rather than a mark
-    /// to be told about.
-    var targetIsLimit = false
+    /// The charge limit, 0...1. Nil without the helper, which is what sets it.
+    var limit: Double?
+    /// Where charging starts again. Nil without a range.
+    var floor: Double?
     var panelWidth: CGFloat = 340
     /// Rows for the per-app section, already including the system remainder.
     var rows: [DrawRow] = []
@@ -46,8 +43,8 @@ struct PanelView: View {
     var showsExtras = true
     /// False on a Mac with no battery, where there is no flow to draw.
     var hasBattery = true
-    /// Called while the user drags the charge-target handle.
-    var onTargetChange: ((Double) -> Void)? = nil
+    /// Called while the user drags the charge-limit handle.
+    var onLimitChange: ((Double) -> Void)? = nil
     /// Called while the user drags the dashed floor marker.
     var onFloorChange: ((Double) -> Void)? = nil
     var onOpenWindow: () -> Void = {}
@@ -100,16 +97,13 @@ struct PanelView: View {
     }
 
     private func pill(_ battery: DisplayFlows.BatteryState) -> some View {
-        let percent = Int((target * 100).rounded())
-        return BatteryPillView(
-            // Left of the pill, a marker is neither seen nor within reach.
-            snapshot: snapshot, state: battery, target: target, floor: floor ?? -1,
-            showsMarkers: showsMarkers, s: s,
-            onTargetChange: onTargetChange, onFloorChange: onFloorChange
+        BatteryPillView(
+            snapshot: snapshot, state: battery, target: limit, floor: floor, s: s,
+            onTargetChange: onLimitChange, onFloorChange: onFloorChange
         )
-        .modifier(TargetDescription(
-            percent: showsMarkers ? percent : nil, isLimit: targetIsLimit,
-            change: { onTargetChange?($0) }))
+        .modifier(LimitDescription(
+            percent: limit.map { Int(($0 * 100).rounded()) },
+            low: floor.map { Int(($0 * 100).rounded()) }, change: { onLimitChange?($0) }))
     }
 
     /// Everything below the diagram. The panel and the popover grow by
@@ -196,18 +190,17 @@ struct PanelView: View {
 
 /// What the charge handle stands for, for the pointer and for VoiceOver, which
 /// can also move it. Says nothing while there is no handle.
-private struct TargetDescription: ViewModifier {
+private struct LimitDescription: ViewModifier {
     let percent: Int?
-    let isLimit: Bool
+    let low: Int?
     let change: (Double) -> Void
 
     func body(content: Content) -> some View {
         if let percent {
             content
-                .help(isLimit
-                    ? "Charge limit: \(percent)%. Drag the handle to change where charging stops."
-                    : "Drag the handle to choose the charge you want to be told about, now \(percent)%.")
-                .accessibilityValue(isLimit ? "charge limit \(percent) percent" : "alert at \(percent) percent")
+                .help("Charge limit: \(percent)%. Drag the bar to change where charging stops."
+                    + (low.map { " Below the dashed line, at \($0)%, charging starts again." } ?? ""))
+                .accessibilityValue("charge limit \(percent) percent")
                 .accessibilityAdjustableAction { direction in
                     switch direction {
                     case .increment: change(Double(min(100, percent + 5)) / 100)

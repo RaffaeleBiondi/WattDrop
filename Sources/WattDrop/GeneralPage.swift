@@ -5,7 +5,6 @@ import SwiftUI
 struct GeneralPage: View {
     @ObservedObject var helper: HelperModel
     @Binding var theme: Settings.Theme
-    @Binding var chargeAlerts: Bool
     /// Asks the system each time: it can be changed in System Settings too.
     private let launchAtLogin: () -> Bool
     private let setLaunchAtLogin: (Bool) -> Void
@@ -18,12 +17,11 @@ struct GeneralPage: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     /// `showsAbout` is where the page starts from, for renders.
-    init(helper: HelperModel, theme: Binding<Settings.Theme>, chargeAlerts: Binding<Bool>,
+    init(helper: HelperModel, theme: Binding<Settings.Theme>,
          launchAtLogin: @escaping () -> Bool = { false }, setLaunchAtLogin: @escaping (Bool) -> Void = { _ in },
          showsAbout: Bool = false) {
         self.helper = helper
         _theme = theme
-        _chargeAlerts = chargeAlerts
         self.launchAtLogin = launchAtLogin
         self.setLaunchAtLogin = setLaunchAtLogin
         _showsAbout = State(initialValue: showsAbout)
@@ -57,11 +55,6 @@ struct GeneralPage: View {
                 PageRow(title: "Launch at login", caption: launchRefused
                     ? "macOS did not allow it. Look in System Settings, General, Login Items." : nil) {
                     Toggle("Launch at login", isOn: Binding(get: { launches }, set: setLaunches)).switchStyle()
-                }
-                PageDivider()
-                PageRow(title: "Charge alerts",
-                        caption: "Puts two marks on the battery bar, and tells you when the charge crosses one.") {
-                    Toggle("Charge alerts", isOn: $chargeAlerts).switchStyle()
                 }
             }
             PageSection(title: "Helper") { HelperCard(helper: helper) }

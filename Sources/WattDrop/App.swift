@@ -133,7 +133,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private var window: WindowController!
     private var subscriptions = Set<AnyCancellable>()
     private var watch = CalibrationNotice()
-    private let markers = MarkerWatcher()
     private let anchor = AnchorWindow()
     private var shownLabel: StatusLabel?
     private var appearanceObserver: NSKeyValueObservation?
@@ -185,8 +184,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         monitor.onSnapshot = { [weak self] snapshot in
             guard let self else { return }
             self.updateStatusLabel()
-            // With a real limit in force there is nothing left to remind of.
-            if !self.helper.limitsCharge { self.markers.check(snapshot, settings: .shared) }
             self.watch.check(snapshot, helper: self.helper)
         }
         // The helper forgets the fan's setting whenever the app goes, so it is
@@ -198,7 +195,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             if isLimited { Settings.shared.requestNotificationsOnce() }
         }.store(in: &subscriptions)
         Task { await helper.checkAfterLaunch() }
-        markers.check(monitor.snapshot, settings: .shared)
 
         // A full menu bar can leave the status item unreachable, so there is
         // always a keyboard way in.
@@ -552,9 +548,8 @@ enum Renderer {
         let s = Scale(panelWidth: width)
         let view = PanelView(
             snapshot: snapshot,
-            target: Settings.shared.chargeTarget,
-            floor: Settings.shared.resumeFloor,
-            showsMarkers: args.contains("--markers"),
+            limit: args.contains("--markers") ? 0.8 : nil,
+            floor: args.contains("--markers") ? 0.7 : nil,
             panelWidth: width,
             rows: rows,
             runtimeText: runtime,
@@ -573,7 +568,7 @@ enum Renderer {
             hardware: HardwarePreview.sample("report"),
             temperatures: AnyView(TemperatureRows(readings: WindowPreview.readings, s: s)),
             fan: AnyView(FanRow(rpm: WindowPreview.fan.rpm, hottest: WindowPreview.fan.hottest,
-                                status: WindowPreview.fan, s: s)),
+                                status: WindowPreview.fan, s: s, onChoose: { _ in })),
             historyWindow: .constant(.day),
             hiddenSeries: .constant([]),
             showsExtras: !args.contains("--reference-only"),

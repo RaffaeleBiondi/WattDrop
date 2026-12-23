@@ -12,7 +12,7 @@ public enum ChargeDefaults {
 /// The charge controls as they stand while being moved. Whatever is done to it,
 /// `settings` is valid.
 public struct ChargeDraft: Equatable, Sendable {
-    /// Off, the battery charges to 100%.
+    /// Off, the limit is macOS's own.
     public var isLimited: Bool
     public private(set) var limit: Int
     public private(set) var hasRange: Bool
@@ -24,18 +24,14 @@ public struct ChargeDraft: Equatable, Sendable {
     ///   - settings: what is in force. Nil when nothing has been asked yet.
     ///   - last: the limit from before it was turned off, to come back to.
     public init(_ settings: ChargeSettings?, last: ChargeSettings? = nil) {
-        let isLimited = settings.map(Self.limits) ?? false
-        let shown = isLimited ? settings! : last.flatMap { Self.limits($0) ? $0 : nil } ?? ChargeDefaults.standard
+        let isLimited = settings?.isLimited ?? false
+        let shown = isLimited ? settings! : last.flatMap { $0.isLimited ? $0 : nil } ?? ChargeDefaults.standard
         self.isLimited = isLimited
         limit = shown.limit
         hasRange = shown.resumeBelow != nil
         resumeBelow = shown.resumeBelow ?? Self.lowerEnd(for: shown.limit)
         pausesForHeat = settings?.heatLimit != nil
         heatLimit = settings?.heatLimit ?? last?.heatLimit ?? ChargeDefaults.heatLimit
-    }
-
-    private static func limits(_ settings: ChargeSettings) -> Bool {
-        settings.limit < 100 || settings.resumeBelow != nil
     }
 
     /// Ten below, as in the standard settings.
@@ -67,26 +63,30 @@ public struct ChargeDraft: Equatable, Sendable {
         heatLimit = min(max(celsius, ChargeSettings.heatLimits.lowerBound), ChargeSettings.heatLimits.upperBound)
     }
 
-    public var settings: ChargeSettings { settings(over: nil) }
+    public var settings: ChargeSettings {
+        ChargeSettings(limit: limit, resumeBelow: hasRange ? resumeBelow : nil,
+                       heatLimit: pausesForHeat ? heatLimit : nil, isLimited: isLimited) ?? ChargeDefaults.standard
+    }
 
-    /// - Parameter own: the limit macOS holds although none was asked for here.
-    ///   Choosing something else, such as the heat pause, must not take it away.
-    public func settings(over own: Int?) -> ChargeSettings {
-        ChargeSettings(limit: isLimited ? limit : own ?? 100, resumeBelow: isLimited && hasRange ? resumeBelow : nil,
-                       heatLimit: pausesForHeat ? heatLimit : nil) ?? ChargeDefaults.standard
+    /// Where the charge would settle: at this limit, or without one at macOS's own.
+    public func goal(_ status: ChargeStatus?) -> Int {
+        if isLimited { return limit }
+        guard let status else { return 100 }
+        return (status.hasYielded ? status.registeredLimit : status.originalLimit ?? status.registeredLimit) ?? 100
     }
 
     /// Whether applying it makes macOS run the Mac off the battery for a while,
     /// cable or not. Not when a limit as low is in force already.
-    public func startsDraining(from percent: Double, registered: Int?) -> Bool {
-        isLimited && Double(limit) < percent.rounded() && limit < registered ?? 100
+    public func startsDraining(from percent: Double, status: ChargeStatus?) -> Bool {
+        let goal = goal(status)
+        return Double(goal) < percent.rounded() && goal < status?.registeredLimit ?? 100
     }
 }
 
 /// What the helper is doing with the charge, in words.
 public enum ChargeWords {
     public static func title(_ status: ChargeStatus, isCharging: Bool) -> String {
-        let limit = status.settings?.limit ?? status.registeredLimit ?? 100
+        let limit = status.limit
         switch status.activity {
         case .unlimited: return own(status).map { "macOS holds a limit of \($0)%" } ?? "No limit"
         case .chargingToLimit: return isCharging ? "Charging to \(limit)%" : "Waiting to charge to \(limit)%"
@@ -109,7 +109,7 @@ public enum ChargeWords {
     /// Whether macOS holds a limit that these settings cannot have asked for,
     /// so that asking again makes sense.
     public static func isReplaced(_ status: ChargeStatus) -> Bool {
-        guard status.problem != nil, let settings = status.settings, let registered = status.registeredLimit
+        guard status.problem != nil, let settings = status.settings, settings.isLimited, let registered = status.registeredLimit
         else { return false }
         return !((settings.resumeBelow ?? settings.limit)...settings.limit).contains(registered)
     }

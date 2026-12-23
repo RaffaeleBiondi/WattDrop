@@ -2,18 +2,16 @@ import WattDropKit
 import SwiftUI
 
 /// The capsule at the top of the panel: charge level, live status glyphs, the
-/// charge-target handle and the dashed resume marker.
+/// charge-limit handle and the dashed resume marker.
 struct BatteryPillView: View {
     let snapshot: PowerSnapshot
     /// Which way the pack is going, as the diagram below shows it, so the two
     /// can never disagree about the colour.
     let state: DisplayFlows.BatteryState
-    /// Charge target, 0...1. Drawn as the handle.
-    let target: Double
-    /// Resume-charging floor, 0...1. Drawn as the dashed line.
-    let floor: Double
-    /// Whether the two markers are drawn and can be dragged.
-    let showsMarkers: Bool
+    /// The charge limit, 0...1. Drawn as the handle. Nil draws none.
+    let target: Double?
+    /// Where charging starts again, 0...1. Drawn as the dashed line, if any.
+    let floor: Double?
     let s: Scale
     var onTargetChange: ((Double) -> Void)? = nil
     var onFloorChange: ((Double) -> Void)? = nil
@@ -85,7 +83,7 @@ struct BatteryPillView: View {
                 .clipShape(Capsule())
 
             // Resume-charging marker, clipped to the capsule.
-            if showsMarkers { DashedMarker(dash: [s(Ref.dashOn), s(Ref.dashOff)], width: s(Ref.dashWidth))
+            if let floor { DashedMarker(dash: [s(Ref.dashOn), s(Ref.dashOff)], width: s(Ref.dashWidth))
                 .stroke(palette.marker, style: StrokeStyle(
                     lineWidth: s(Ref.dashWidth),
                     dash: [s(Ref.dashOn), s(Ref.dashOff)]
@@ -97,14 +95,14 @@ struct BatteryPillView: View {
         .frame(width: width, height: height)
         .overlay(alignment: .leading) {
             // Charge-target handle, deliberately taller than the pill.
-            if showsMarkers { RoundedRectangle(cornerRadius: s(Ref.thumbWidth) / 2, style: .continuous)
+            if let target { RoundedRectangle(cornerRadius: s(Ref.thumbWidth) / 2, style: .continuous)
                 .fill(palette.marker)
                 .frame(width: s(Ref.thumbWidth), height: s(Ref.thumbHeight))
                 .offset(x: width * CGFloat(target) - s(Ref.thumbWidth) / 2)
             }
         }
         .contentShape(Rectangle())
-        .gesture(markerDrag(width: width), including: showsMarkers ? .all : .none)
+        .gesture(markerDrag(width: width), including: target == nil ? .none : .all)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Battery \(Int(snapshot.percent.rounded())) percent, \(spokenState)")
     }
@@ -117,17 +115,28 @@ struct BatteryPillView: View {
         }
     }
 
+    /// In place of the charge while a marker moves: there is no other way to see
+    /// where it has got to.
+    private var draggedText: String? {
+        func percent(_ value: Double) -> Int { Int((value * 100).rounded()) }
+        switch dragging {
+        case .target: return target.map { "Limit \(percent($0))%" }
+        case .floor: return floor.map { "Again below \(percent($0))%" }
+        case nil: return nil
+        }
+    }
+
     /// The percentage at the left end and the status glyphs in the middle of
     /// the fill, or right after the figure when the fill is too short for both.
     private func legend(_ color: Color, fillWidth: CGFloat) -> some View {
         ZStack(alignment: .leading) {
-            Text("\(Int(snapshot.percent.rounded()))%")
+            Text(draggedText ?? "\(Int(snapshot.percent.rounded()))%")
                 .font(.system(size: s(Ref.pillFontSize), weight: .semibold))
                 .monospacedDigit()
                 .padding(.leading, s(Ref.pillTextInset))
 
             HStack(spacing: 0) {
-                ForEach(glyphs) { g in
+                ForEach(draggedText == nil ? glyphs : []) { g in
                     Group {
                         if g.name == pauseGlyphName {
                             PauseGlyph(s: s)
@@ -161,17 +170,17 @@ struct BatteryPillView: View {
             startPoint: .leading, endPoint: .trailing)
     }
 
-    /// Drags the nearer marker, but only when the press starts near one, so a
-    /// stray click on the pill never moves anything.
+    /// Drags the nearer marker, but only when the press starts near one and
+    /// moves, so a stray click on the pill never changes the limit.
     private func markerDrag(width: CGFloat) -> some Gesture {
-        DragGesture(minimumDistance: 0)
+        DragGesture(minimumDistance: 3)
             .onChanged { value in
                 let fraction = Double(min(max(value.location.x / width, 0), 1))
                 if dragging == nil {
                     let start = Double(min(max(value.startLocation.x / width, 0), 1))
                     let grabRadius = 0.06
-                    let dTarget = abs(start - target)
-                    let dFloor = abs(start - floor)
+                    let dTarget = target.map { abs(start - $0) } ?? .infinity
+                    let dFloor = floor.map { abs(start - $0) } ?? .infinity
                     guard min(dTarget, dFloor) <= grabRadius else { return }
                     dragging = dTarget <= dFloor ? .target : .floor
                 }

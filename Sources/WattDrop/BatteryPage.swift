@@ -71,9 +71,8 @@ struct BatteryPage: View {
         card {
             BatteryPillView(
                 snapshot: snapshot, state: flow,
-                target: Double(draft.limit) / 100, floor: Double(draft.resumeBelow) / 100,
-                // Both markers or none is all the pill can draw.
-                showsMarkers: helper.isReady && draft.isLimited && draft.hasRange,
+                target: helper.isReady ? Double(draft.goal(helper.charge)) / 100 : nil,
+                floor: helper.isReady && draft.isLimited && draft.hasRange ? Double(draft.resumeBelow) / 100 : nil,
                 s: Scale(panelWidth: Ref.width * (Self.width - 28) / Ref.contentWidth))
             VStack(alignment: .leading, spacing: 3) {
                 Text(title)
@@ -168,9 +167,10 @@ struct BatteryPage: View {
     private var limitCard: some View {
         card {
             Group {
-                setting("Limit charging", "The limit stays in force while the Mac sleeps and when WattDrop is closed.") {
+                setting("Limit charging", limitCaption) {
                     toggle("Limit charging", isOn: $draft.isLimited)
                 }
+                if isAsking { question("\(draft.goal(helper.charge))%", cancel: reset, apply: apply) }
                 if draft.isLimited {
                     HStack(spacing: 12) {
                         Slider(value: Binding(get: { Double(draft.limit) }, set: { draft.setLimit(Int($0)) }),
@@ -182,7 +182,6 @@ struct BatteryPage: View {
                         .labelsHidden()
                         number("Charge limit", draft.limit, unit: "%") { draft.setLimit($0) }
                     }
-                    if isAsking { question("\(draft.limit)%", cancel: reset, apply: apply) }
                     Divider()
                     setting("Keep the charge inside a range",
                             "Small dips are not topped up, so the battery is spared many tiny recharges.") {
@@ -211,7 +210,7 @@ struct BatteryPage: View {
                         .disabled(!isFillingUp && (!snapshot.externalConnected || snapshot.percent >= 100))
                 }
                 if isStopping {
-                    question(helper.charge?.settings.map { "\($0.limit)%" } ?? "its limit") {
+                    question("\(limitAfterwards)%") {
                         isStopping = false
                     } apply: {
                         isStopping = false
@@ -226,6 +225,15 @@ struct BatteryPage: View {
             caption("Now and then macOS charges to 100% to recalibrate the battery, whatever the limit. "
                 + "No app can prevent it. WattDrop tells you when it sees it happen.")
         }
+    }
+
+    private var limitCaption: String {
+        guard helper.isReady, !draft.isLimited else {
+            return "The limit stays in force while the Mac sleeps and when WattDrop is closed."
+        }
+        let own = draft.goal(helper.charge)
+        return own < 100 ? "Off. macOS's own limit of \(own)% applies. It is set in System Settings, under Battery."
+            : "Off. macOS has no limit of its own, so the battery charges to 100%."
     }
 
     private var fullCaption: String {
@@ -261,11 +269,11 @@ struct BatteryPage: View {
     private func send(again: Bool = false) {
         pending?.cancel()
         pending = nil
-        guard again || wanted != helper.charge?.settings else {
+        guard again || draft.settings != inForce else {
             isAsking = false
             return
         }
-        isAsking = draft.startsDraining(from: snapshot.percent, registered: helper.charge?.registeredLimit)
+        isAsking = draft.startsDraining(from: snapshot.percent, status: helper.charge)
         guard !isAsking else { return }
         pending = Task {
             try? await Task.sleep(for: Self.settling)
@@ -275,9 +283,12 @@ struct BatteryPage: View {
         }
     }
 
+    /// Nothing asked for is the same as leaving everything to macOS.
+    private var inForce: ChargeSettings? { helper.charge?.settings ?? .macOSOwn() }
+
     private func apply() {
         isAsking = false
-        let settings = wanted
+        let settings = draft.settings
         if draft.isLimited { Self.last = settings }
         Task {
             refusal = await helper.setCharge(settings)
@@ -285,15 +296,12 @@ struct BatteryPage: View {
         }
     }
 
-    /// The controls, on top of a limit of macOS's own if nothing was asked for yet.
-    private var wanted: ChargeSettings {
-        draft.settings(over: helper.charge.flatMap { $0.settings == nil ? $0.registeredLimit : nil })
-    }
+    /// Where a full charge goes back to.
+    private var limitAfterwards: Int { ChargeDraft(helper.charge?.settings).goal(helper.charge) }
 
     /// Above the limit it uses up the battery at once, so that is asked first.
     private func stopFilling() {
-        let limit = helper.charge?.settings?.limit ?? helper.charge?.originalLimit ?? 100
-        if snapshot.percent.rounded() > Double(limit) { isStopping = true } else { chargeToFull(false) }
+        if snapshot.percent.rounded() > Double(limitAfterwards) { isStopping = true } else { chargeToFull(false) }
     }
 
     private func chargeToFull(_ on: Bool) {
@@ -312,7 +320,7 @@ struct BatteryPage: View {
     }
 
     /// The limit from before it was turned off.
-    private static var last: ChargeSettings? {
+    static var last: ChargeSettings? {
         get {
             UserDefaults.standard.data(forKey: lastKey).flatMap { try? JSONDecoder().decode(ChargeSettings.self, from: $0) }
         }

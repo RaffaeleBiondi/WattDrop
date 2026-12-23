@@ -48,8 +48,10 @@ enum FanPreview {
         switch state {
         case "row":
             VStack(spacing: 0) {
-                FanRow(rpm: 3120, hottest: 71, status: status(.automatic, 3120, 71), s: Scale(panelWidth: 340))
-                FanRow(rpm: 6550, hottest: 101, status: status(.fixed(rpm: 6550), 6550, 101), s: Scale(panelWidth: 340))
+                FanRow(rpm: 3120, hottest: 71, status: status(.automatic, 3120, 71), s: Scale(panelWidth: 340), onChoose: { _ in })
+                FanRow(rpm: 6550, hottest: 101, status: status(.fixed(rpm: 6550), 6550, 101), s: Scale(panelWidth: 340), onChoose: { _ in })
+                FanRow(rpm: 4100, hottest: 101, status: status(.curve(.standard(limits)), 4100, 101),
+                       s: Scale(panelWidth: 340), onChoose: { _ in })
                 FanRow(rpm: 0, hottest: 41, status: nil, s: Scale(panelWidth: 340))
                 FanRow(rpm: nil, hottest: nil, status: nil, s: Scale(panelWidth: 340))
             }
@@ -72,7 +74,7 @@ enum FanPreview {
 
     private static func status(_ command: FanCommand, _ rpm: Double, _ hottest: Double,
                                target: Double? = nil, note: FanStatus.Note? = nil) -> FanStatus {
-        FanStatus(command: command, limits: nil, rpm: rpm, target: target, hottest: hottest, note: note)
+        FanStatus(command: command, limits: FanLimits(minimum: 2317, maximum: 6550), rpm: rpm, target: target, hottest: hottest, note: note)
     }
 
     private static func page(_ saved: FanPreferences, _ state: HelperModel.State, _ fan: FanStatus?,

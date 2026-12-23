@@ -199,6 +199,64 @@ final class ChargeControllerTests: XCTestCase {
         XCTAssertEqual(limit.writes, [60, 60])
     }
 
+    /// There is only one limit, which is macOS's. Ours stands in its place until
+    /// it is turned off.
+    func testTurningTheLimitOffGivesMacOSItsOwnBack() throws {
+        _ = try controller.apply(settings(60, from: 50))
+        at(60)
+        let off = try controller.apply(.macOSOwn()!)
+        XCTAssertNil(off.settings)
+        XCTAssertEqual(limit.limit, 80)
+        at(62, charging: true)
+        XCTAssertNil(store.record, "nothing of ours is left")
+        // So that System Settings can be used without a word from here.
+        limit.limit = 90
+        XCTAssertNil(at(62).problem)
+        XCTAssertEqual(limit.limit, 90)
+        _ = try controller.apply(settings(60))
+        _ = try controller.apply(.macOSOwn()!)
+        XCTAssertEqual(limit.limit, 90, "the latest one")
+    }
+
+    func testTurningOffLeavesALimitSetInTheMeantime() throws {
+        _ = try controller.apply(settings(60))
+        at(60)
+        limit.limit = 95
+        at(60)
+        XCTAssertNil(try controller.apply(.macOSOwn()!).problem)
+        at(60)
+        XCTAssertEqual(limit.limit, 95)
+        XCTAssertNil(store.record)
+    }
+
+    func testTurningOffNothingChangesNothing() throws {
+        limit.limit = 60
+        XCTAssertNil(try controller.apply(.macOSOwn()!).settings)
+        XCTAssertEqual(limit.writes, [])
+        XCTAssertNil(store.record)
+    }
+
+    func testTheHeatPauseAloneGoesBackToMacOSsLimit() throws {
+        battery.reading?.percent = 50
+        _ = try controller.apply(.macOSOwn(heatLimit: 35)!)
+        XCTAssertEqual(at(50, charging: true, celsius: 38).activity, .pausedForHeat)
+        XCTAssertEqual(limit.limit, 50)
+        XCTAssertEqual(at(50, celsius: 30, after: 400).activity, .chargingToLimit)
+        XCTAssertEqual(limit.limit, 80)
+        XCTAssertEqual(controller.status().limit, 80)
+    }
+
+    /// Up to version 2 a limit that was turned off stayed behind as 100%.
+    func testAnOlderRecordOfALimitTurnedOffIsUndone() throws {
+        limit.limit = 100
+        store.record = try JSONDecoder().decode(ChargeRecord.self, from: Data(#"{"original":80,"settings":{"limit":100}}"#.utf8))
+        controller = make()
+        at(70)
+        XCTAssertEqual(limit.limit, 80)
+        at(70)
+        XCTAssertNil(store.record)
+    }
+
     // MARK: the range
 
     /// The Mac needs more than the adapter gives, again and again, with the

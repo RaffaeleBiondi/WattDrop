@@ -51,17 +51,35 @@ struct PanelRoot: View {
         .frame(minHeight: 0, maxHeight: .infinity, alignment: .top)
     }
 
-    /// The limit in force. Nil when the handle is only a marker.
-    private var limit: ChargeSettings? { helper.limitsCharge ? dragged ?? helper.charge?.settings : nil }
+    /// Where the handle stands: at the limit chosen here, or at macOS's own.
+    private var limit: Int? {
+        guard helper.isReady, let charge = helper.charge else { return nil }
+        return dragged?.limit ?? charge.limit
+    }
+
+    /// What dragging starts from. Without a limit yet it turns one on, as it was
+    /// last or with the standard range.
+    private var draggable: ChargeSettings {
+        var draft = ChargeDraft(helper.charge?.settings, last: BatteryPage.last)
+        draft.isLimited = true
+        return dragged ?? draft.settings
+    }
+
+    /// Full speed and Apple's control, which are all the panel offers.
+    private func setFan(atFullSpeed on: Bool) {
+        guard let limits = helper.fan?.limits else { return }
+        let next = settings.fan.atFullSpeed(on, for: limits)
+        settings.fan = next
+        guard let command = next.command(for: limits) else { return }
+        Task { await helper.setFan(command) }
+    }
 
     private var panel: some View {
         let s = Scale(panelWidth: Settings.panelWidth)
         return PanelView(
             snapshot: monitor.panelSnapshot,
-            target: limit.map { Double($0.limit) / 100 } ?? settings.chargeTarget,
-            floor: limit.map { $0.resumeBelow.map { Double($0) / 100 } } ?? settings.resumeFloor,
-            showsMarkers: limit != nil || settings.chargeAlerts,
-            targetIsLimit: limit != nil,
+            limit: limit.map { Double($0) / 100 },
+            floor: limit == nil ? nil : (dragged ?? helper.charge?.settings)?.resumeBelow.map { Double($0) / 100 },
             panelWidth: Settings.panelWidth,
             rows: monitor.panelRows,
             runtimeText: monitor.panelRuntime,
@@ -78,19 +96,16 @@ struct PanelRoot: View {
             temperatures: monitor.panelTemperatures.isEmpty ? nil
                 : AnyView(TemperatureRows(readings: monitor.panelTemperatures, s: s)),
             fan: monitor.panelFanRPM == nil ? nil
-                : AnyView(FanRow(rpm: monitor.panelFanRPM, hottest: monitor.panelHottest, status: helper.fan, s: s)),
+                : AnyView(FanRow(rpm: monitor.panelFanRPM, hottest: monitor.panelHottest, status: helper.fan, s: s,
+                                 onChoose: helper.isReady ? { setFan(atFullSpeed: $0) } : nil)),
             historyWindow: Binding(get: { settings.historyWindow }, set: {
                 settings.historyWindow = $0
                 monitor.historyWindow = $0
             }),
             hiddenSeries: $settings.hiddenSeries,
             hasBattery: monitor.hasBattery,
-            onTargetChange: { value in
-                if let limit { drag(limit.with(limit: Int((value * 100).rounded()))) } else { settings.setTarget(value) }
-            },
-            onFloorChange: { value in
-                if let limit { drag(limit.with(resumeBelow: Int((value * 100).rounded()))) } else { settings.setFloor(value) }
-            },
+            onLimitChange: { drag(draggable.with(limit: Int(($0 * 100).rounded()))) },
+            onFloorChange: { drag(draggable.with(resumeBelow: Int(($0 * 100).rounded()))) },
             onOpenWindow: openWindow
         )
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
@@ -104,11 +119,11 @@ struct PanelRoot: View {
         sending = Task {
             try? await Task.sleep(for: .milliseconds(700))
             guard !Task.isCancelled else { return }
-            if ChargeDraft(new).startsDraining(from: monitor.snapshot.percent,
-                                               registered: helper.charge?.registeredLimit) {
+            if ChargeDraft(new).startsDraining(from: monitor.snapshot.percent, status: helper.charge) {
                 propose(new)
             } else {
                 await helper.setCharge(new)
+                if helper.charge?.settings == new { BatteryPage.last = new }
             }
             if !Task.isCancelled { dragged = nil }
         }
@@ -131,8 +146,8 @@ extension ChargeSettings {
 }
 
 extension HelperModel {
-    /// Whether macOS has been told to stop charging somewhere.
-    var limitsCharge: Bool { isReady && (charge?.settings?.limit ?? 100) < 100 }
+    /// Whether WattDrop has told macOS to stop charging somewhere.
+    var limitsCharge: Bool { isReady && charge?.settings != nil && (charge?.limit ?? 100) < 100 }
 }
 
 /// Wraps the window's pages in the same way.
@@ -182,7 +197,7 @@ struct CalibrationNotice {
         // Nothing else asks while the panel and the window are closed.
         let now = ProcessInfo.processInfo.systemUptime
         guard helper.limitsCharge, snapshot.externalConnected, now - askedAt >= 60,
-              isCalibrating || snapshot.percent > Double(helper.charge?.settings?.limit ?? 100) + 1
+              isCalibrating || snapshot.percent > Double(helper.charge?.limit ?? 100) + 1
         else { return }
         askedAt = now
         Task { await helper.refreshCharge() }

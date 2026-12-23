@@ -428,8 +428,38 @@ struct FanRow: View {
     let hottest: Double?
     let status: FanStatus?
     let s: Scale
+    /// Called with true for full speed and false for Apple's control. Nil where
+    /// the fan can only be read.
+    var onChoose: ((Bool) -> Void)?
 
     @Environment(\.colorScheme) private var scheme
+
+    /// Nil on a curve or at another speed, which are chosen in the window.
+    private var isAtFullSpeed: Bool? {
+        switch status?.command {
+        case .automatic: return false
+        case .fixed(let rpm): return rpm == status?.limits?.maximum ? true : nil
+        case .curve, nil: return nil
+        }
+    }
+
+    private func choice(_ title: String, _ isFull: Bool, _ onChoose: @escaping (Bool) -> Void) -> some View {
+        let palette = Palette(scheme), isChosen = isAtFullSpeed == isFull
+        return Button { onChoose(isFull) } label: {
+            Text(title)
+                .font(.system(size: s(Ref.nodeCaption), weight: isChosen ? .semibold : .regular))
+                .foregroundStyle(isChosen ? palette.label : palette.muted)
+                .padding(.horizontal, s(7))
+                .frame(height: s(18))
+                .background(isChosen ? palette.barEdge : .clear, in: Capsule())
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .fixedSize()
+        .help(isFull ? "Full speed until you choose Auto or quit WattDrop." : "macOS controls the fan.")
+        .accessibilityLabel(isFull ? "Fan at full speed" : "Fan controlled by macOS")
+        .accessibilityAddTraits(isChosen ? .isSelected : [])
+    }
 
     var body: some View {
         let palette = Palette(scheme)
@@ -439,13 +469,24 @@ struct FanRow: View {
                 .foregroundStyle(palette.muted)
                 .frame(width: s(Ref.rowIcon), height: s(Ref.rowIcon))
                 .accessibilityHidden(true)
-            Text("Fan")
-                .font(.system(size: s(Ref.rowFontSize)))
-                .foregroundStyle(palette.label)
-            if let status {
+            // The heading says it already, and the buttons need the room.
+            if onChoose == nil || status == nil {
+                Text("Fan")
+                    .font(.system(size: s(Ref.rowFontSize)))
+                    .foregroundStyle(palette.label)
+            }
+            if let status, onChoose == nil || isAtFullSpeed == nil {
                 Text(FanText.mode(status.command.mode))
                     .font(.system(size: s(Ref.nodeCaption)))
                     .foregroundStyle(palette.muted)
+            }
+            if let onChoose, status != nil {
+                HStack(spacing: 0) {
+                    choice("Auto", false, onChoose)
+                    choice("Max", true, onChoose)
+                }
+                .background(palette.bar(hovered: false), in: Capsule())
+                .overlay(Capsule().strokeBorder(palette.barEdge, lineWidth: 1))
             }
             Spacer(minLength: 0)
             Text("CPU/GPU")
@@ -468,6 +509,6 @@ struct FanRow: View {
         .frame(width: s(Ref.contentWidth), height: s(Ref.rowHeight))
         .contentShape(Rectangle())
         .help(status?.note.map(FanText.note) ?? "Fan speed, and the hottest CPU or GPU sensor.")
-        .accessibilityElement(children: .combine)
+        .accessibilityElement(children: onChoose == nil ? .combine : .contain)
     }
 }

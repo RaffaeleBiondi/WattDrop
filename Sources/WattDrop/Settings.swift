@@ -5,32 +5,12 @@ import SwiftUI
 import UserNotifications
 
 /// User-adjustable state, persisted in `UserDefaults`.
-///
-/// A note on the two markers: on their own the handle and the dashed line are
-/// *charge markers*. You set where you want the pack to sit, the panel shows
-/// your charge against them, and the app tells you when they are crossed. Only
-/// with the helper installed and a charge limit turned on does the handle stand
-/// for something that changes how the Mac charges, and that limit is the
-/// helper's: it is not kept here.
 @MainActor
 final class Settings: ObservableObject {
     static let shared = Settings()
 
     static let panelWidth: CGFloat = 340
 
-    @Published var chargeTarget: Double {
-        didSet { defaults.set(chargeTarget, forKey: "chargeTarget") }
-    }
-    @Published var resumeFloor: Double {
-        didSet { defaults.set(resumeFloor, forKey: "resumeFloor") }
-    }
-    /// Whether the two markers are shown and announced. Off until asked for.
-    @Published var chargeAlerts: Bool {
-        didSet {
-            defaults.set(chargeAlerts, forKey: "chargeAlerts")
-            if chargeAlerts { requestNotificationsOnce() }
-        }
-    }
     /// Whether the user has been asked about notifications yet.
     private var askedForNotifications: Bool {
         get { defaults.bool(forKey: "askedForNotifications") }
@@ -104,14 +84,6 @@ final class Settings: ObservableObject {
     private let defaults = UserDefaults.standard
 
     private init() {
-        let t = defaults.double(forKey: "chargeTarget")
-        let f = defaults.double(forKey: "resumeFloor")
-        chargeTarget = t > 0 ? t : 0.80
-        // Alerts used to be always on, with a floor at 75%: far too early to
-        // be worth an interruption. Turning them on starts from a useful one.
-        let choseAlerts = defaults.object(forKey: "chargeAlerts") != nil
-        resumeFloor = f > 0 && choseAlerts ? f : 0.20
-        chargeAlerts = defaults.bool(forKey: "chargeAlerts")
         showsBatteryIcon = defaults.bool(forKey: "showsBatteryIcon")
         menuBarStyle = MenuBarStyle(rawValue: defaults.string(forKey: "menuBarStyle") ?? "")
             ?? .iconOnly
@@ -126,20 +98,8 @@ final class Settings: ObservableObject {
             .compactMap(HistorySeries.init(rawValue:)))
     }
 
-    /// Markers are clamped so the floor always stays below the target.
-    func setTarget(_ v: Double) {
-        chargeTarget = min(1.0, max(0.20, v))
-        if resumeFloor > chargeTarget - 0.02 { resumeFloor = max(0.05, chargeTarget - 0.02) }
-        requestNotificationsOnce()
-    }
-
-    func setFloor(_ v: Double) {
-        resumeFloor = min(chargeTarget - 0.02, max(0.05, v))
-        requestNotificationsOnce()
-    }
-
-    /// Asked the first time a marker is moved or a charge limit is in force, so a
-    /// user who never touches either is never prompted.
+    /// Asked the first time a charge limit is in force, so that whoever sets none
+    /// is never prompted.
     func requestNotificationsOnce() {
         guard !askedForNotifications else { return }
         askedForNotifications = true
@@ -162,26 +122,6 @@ final class Settings: ObservableObject {
     }
 }
 
-/// Watches the charge level and posts a notification when it crosses a marker.
-@MainActor
-final class MarkerWatcher {
-    private var lastPercent: Double?
-
-    func check(_ s: PowerSnapshotLike, settings: Settings) {
-        defer { lastPercent = s.percent }
-        guard settings.chargeAlerts, let previous = lastPercent else { return }
-        let target = settings.chargeTarget * 100
-        let floor = settings.resumeFloor * 100
-
-        if previous < target, s.percent >= target, s.externalConnected {
-            Notifier.post("Charge target reached", "The battery is at \(Int(s.percent))%.")
-        }
-        if previous > floor, s.percent <= floor, !s.externalConnected {
-            Notifier.post("Below your floor", "The battery has dropped to \(Int(s.percent))%.")
-        }
-    }
-}
-
 enum Notifier {
     static func post(_ title: String, _ body: String) {
         let center = UNUserNotificationCenter.current()
@@ -196,10 +136,3 @@ enum Notifier {
         }
     }
 }
-
-/// Minimal surface the watcher needs, so it can be exercised without IOKit.
-protocol PowerSnapshotLike {
-    var percent: Double { get }
-    var externalConnected: Bool { get }
-}
-extension PowerSnapshot: PowerSnapshotLike {}

@@ -22,7 +22,7 @@ enum WindowPreview {
             for page in WindowPage.allCases {
                 draw(content(page), size: size, theme: theme, to: "\(dir)/\(page.rawValue)-\(theme.rawValue).png")
             }
-            draw(GeneralPage(helper: helper(.missing), theme: .constant(theme), chargeAlerts: .constant(false),
+            draw(GeneralPage(helper: helper(.missing), theme: .constant(theme),
                              showsAbout: true),
                  size: detail(size), theme: theme, to: "\(dir)/general-no-helper-\(theme.rawValue).png")
             draw(OverviewPage(data: WindowData(snapshot: .onBattery), helper: helper(.missing)),
@@ -33,7 +33,7 @@ enum WindowPreview {
                 menuBar(style: .iconAndPercent, sections: [.temperatures, .apps, .fan, .awake], open: [])
             }, size: size, theme: theme, to: "\(dir)/menuBar-window-\(theme.rawValue).png")
             draw(split(.general) {
-                GeneralPage(helper: helper(.missing), theme: .constant(.system), chargeAlerts: .constant(false))
+                GeneralPage(helper: helper(.missing), theme: .constant(.system))
             }, size: size, theme: theme, to: "\(dir)/general-install-\(theme.rawValue).png")
             draw(PowerPage(data: data, helper: helper(.missing)),
                  size: detail(size), theme: theme, to: "\(dir)/power-no-helper-\(theme.rawValue).png")
@@ -60,7 +60,7 @@ enum WindowPreview {
             switch navigation.page {
             case .menuBar: split(.menuBar) { menuBar(style: .iconOnly, sections: [], open: []) }
             case .general:
-                split(.general) { GeneralPage(helper: helper, theme: .constant(.system), chargeAlerts: .constant(true)) }
+                split(.general) { GeneralPage(helper: helper, theme: .constant(.system)) }
             case .history:
                 split(.history) { HistoryPageView(data: data, window: .constant(.day), hidden: .constant([])) }
             default:
@@ -99,7 +99,7 @@ enum WindowPreview {
     ]
 
     private static func panel(_ sections: [PanelSections], _ open: PanelSections) -> some View {
-        PanelView(snapshot: data.snapshot, target: 0.8, floor: nil, showsMarkers: true, targetIsLimit: true,
+        PanelView(snapshot: data.snapshot, limit: 0.8, floor: 0.7,
                   rows: data.rows, runtimeText: data.runtimeText, charge: data.charge, awake: data.awake,
                   sections: sections, open: open, hottest: data.hottest, fanRPM: data.fanRPM)
     }

@@ -7,7 +7,7 @@ import XCTest
 final class HelperVersionTests: XCTestCase {
     /// After a change to these files: raise `HelperContract.version`, unless only
     /// words changed, and put here what the failure prints.
-    private static let recorded = "version 2: e3f08dd0c7f8d732"
+    private static let recorded = "version 3: 99527b275da6c6af"
 
     private static let sources = [
         "WattDropHelper", "WattDropHelperKit", "PowerUIShim", "WattDropKit/HelperProtocol.swift",

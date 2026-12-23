@@ -97,18 +97,22 @@ public final class ChargeController: @unchecked Sendable {
         self.restorePatience = restorePatience
         self.now = now
         do { record = try store.load() } catch { isLost = true }
+        if record?.settings?.asksForNothing == true { record?.settings = nil }
+        if record?.settings == nil, record?.hasYielded == true, store.remove() { record = nil }
     }
 
     // MARK: requests
 
+    /// Without a limit in the settings, macOS gets back the one it had before.
     public func apply(_ settings: ChargeSettings) throws -> ChargeStatus {
-        try change { record, reading in
+        if settings.asksForNothing, lock.withLock({ record == nil && !isLost }) { return status() }
+        return try change { record, reading in
             let old = record.settings
             if old?.limit != settings.limit || old?.resumeBelow != settings.resumeBelow {
                 record.isFilling = false
                 held = nil
             }
-            record.settings = settings
+            record.settings = settings.asksForNothing ? nil : settings
             // Only a pause that the new settings would begin at once goes on.
             let isHot = settings.heatLimit.map { (reading.temperature ?? 0) > $0 } ?? false
             if !isHot { pause = nil }
@@ -227,7 +231,7 @@ public final class ChargeController: @unchecked Sendable {
                 // A limit that another program set since is the one to go back to.
                 var next: ChargeRecord
                 if let record, !record.hasYielded { next = record } else {
-                    next = ChargeRecord(original: present >= Self.lowestOwn ? present : ChargeSettings.limits.upperBound)
+                    next = ChargeRecord(original: original(present))
                     next.lastCalibration = record?.lastCalibration
                 }
                 try edit(&next, reading)
@@ -248,6 +252,18 @@ public final class ChargeController: @unchecked Sendable {
             }
             return describe(reading)
         }
+    }
+
+    /// What to go back to, given the limit in force before a change.
+    private func original(_ present: Int) -> Int {
+        // Somebody has just set it, whatever it is.
+        if record?.hasYielded == true { return max(present, ChargeSettings.limits.lowerBound) }
+        return present >= Self.lowestOwn ? present : ChargeSettings.limits.upperBound
+    }
+
+    /// The limit asked for, or macOS's own.
+    private func limit(_ record: ChargeRecord) -> Int {
+        record.settings.flatMap { $0.isLimited ? $0.limit : nil } ?? record.original
     }
 
     /// Without the record nobody knows what the limit was. One that a person can
@@ -349,7 +365,7 @@ public final class ChargeController: @unchecked Sendable {
     /// What macOS should be holding now.
     private var wanted: Int? {
         guard let record else { return nil }
-        var percent = record.settings?.limit ?? record.original
+        var percent = limit(record)
         if record.fullOnce { percent = 100 } else if let held { percent = min(percent, held) }
         if let pause { percent = min(percent, pause.percent) }
         return percent
@@ -437,7 +453,7 @@ public final class ChargeController: @unchecked Sendable {
             let isFull = reading.percent >= 100 || (!reading.isCharging && reading.percent >= 100 - Self.clearRise)
             return isFull ? .fullOnce : .chargingToFullOnce
         }
-        let limit = record.settings?.limit ?? record.original
+        let limit = limit(record)
         if held != nil, reading.percent < limit { return .holdingInRange }
         return approach(limit, reading)
     }

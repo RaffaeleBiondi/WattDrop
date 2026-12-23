@@ -89,7 +89,7 @@ private struct FlowSummary: View {
                 let flows = DisplayFlows(data.snapshot)
                 VStack(spacing: 0) {
                     BatteryPillView(snapshot: data.snapshot, state: flows.battery,
-                                    target: 1, floor: 0, showsMarkers: false, s: s)
+                                    target: nil, floor: nil, s: s)
                     SankeyView(flows: flows, devices: data.snapshot.devices,
                                adapterRating: data.snapshot.adapterRating,
                                percent: data.snapshot.percent, s: s)
