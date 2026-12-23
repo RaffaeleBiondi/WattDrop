@@ -25,8 +25,15 @@ final class HelperServiceTests: XCTestCase {
 
     private final class FakePower: PowerReporting {
         var stopped = 0
-        func report() throws -> PowerReport { PowerReport(cpu: 12.5) }
-        func stop() { stopped += 1 }
+        var delay: TimeInterval = 0
+        func report() throws -> PowerReport {
+            Thread.sleep(forTimeInterval: delay)
+            return PowerReport(cpu: 12.5)
+        }
+        func stop() {
+            Thread.sleep(forTimeInterval: delay)
+            stopped += 1
+        }
     }
 
     private let mac = FakeFans(rpm: 2500)
@@ -38,11 +45,13 @@ final class HelperServiceTests: XCTestCase {
     private var link: HelperLink!
     private let lock = NSLock()
     private var admitted = true
+    private var lastResorts = 0
 
     private func start(hung: @escaping () -> Void = {}, tickEvery: TimeInterval = 2, longestSilence: TimeInterval = 20) {
         let fan = FanController(fans: [Fan(index: 0, limits: FanLimits(minimum: 2317, maximum: 6550)!)],
                                 sensors: mac, writer: mac)
         service = HelperService(queue: queue, fan: fan, charge: charge, power: power,
+                                lastResort: { [unowned self] in lock.withLock { lastResorts += 1 } },
                                 admits: { [unowned self] _ in lock.withLock { admitted } },
                                 hung: hung, tickEvery: tickEvery, longestSilence: longestSilence)
         listener = NSXPCListener.anonymous()
@@ -230,6 +239,51 @@ final class HelperServiceTests: XCTestCase {
         _ = try await setFan(.fixed(rpm: 4000))
         mac.ignoresModes = true
         XCTAssertFalse(service.shutDown(within: 0.5))
+        XCTAssertEqual(lock.withLock { lastResorts }, 1)
+    }
+
+    /// `powermetrics` can take its time to end, and the fan does not wait for it.
+    func testSlowMeasuringHoldsUpNeitherSleepNorTheEnd() async throws {
+        start()
+        _ = try await setFan(.fixed(rpm: 4000))
+        power.delay = 1.5
+        let begun = Date()
+        service.willSleep()
+        XCTAssertEqual(queue.sync { mac.modes }, [0])
+        service.didWake()
+        _ = try await setFan(.fixed(rpm: 4000))
+        XCTAssertTrue(service.shutDown(within: 1))
+        XCTAssertEqual(queue.sync { mac.modes }, [0])
+        XCTAssertLessThan(Date().timeIntervalSince(begun), 1.4)
+        XCTAssertEqual(lock.withLock { lastResorts }, 0)
+        try await Task.sleep(for: .seconds(3))      // it still uses this test's fakes
+    }
+
+    func testAFloodOfRequestsIsTurnedAway() async throws {
+        start()
+        queue.suspend()
+        let answers = DispatchQueue(label: "answers")
+        var refused = 0
+        let turnedAway = expectation(description: "refused")
+        turnedAway.expectedFulfillmentCount = 8
+        let connection = NSXPCConnection(listenerEndpoint: listener.endpoint)
+        connection.remoteObjectInterface = NSXPCInterface(with: WattDropHelperXPC.self)
+        connection.resume()
+        let helper = try XCTUnwrap(connection.remoteObjectProxy as? WattDropHelperXPC)
+        for _ in 0..<HelperService.mostWaiting + 8 {
+            helper.fanStatus { _, problem in
+                answers.sync {
+                    guard problem == Refusal.tooMany.errorDescription else { return }
+                    refused += 1
+                    turnedAway.fulfill()
+                }
+            }
+        }
+        await fulfillment(of: [turnedAway], timeout: 5)
+        queue.resume()
+        XCTAssertEqual(answers.sync { refused }, 8)
+        _ = try await setFan(.fixed(rpm: 4000))
+        connection.invalidate()
     }
 
     func testRemovalPutsBothBackAndSaysWhetherItDid() async throws {

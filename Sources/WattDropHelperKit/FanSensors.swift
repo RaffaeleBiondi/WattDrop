@@ -25,6 +25,16 @@ public enum ChipTemperature {
     }
 }
 
+/// What it takes to find the fans, so that it can be tested without any.
+public protocol FanKeyReading {
+    func double(_ key: String) -> Double?
+    /// Nil when the SMC did not answer, which is not the same as saying no.
+    func has(_ key: String) -> Bool?
+    func describe(_ key: String) -> (type: String, size: Int, bytes: [UInt8])?
+}
+
+extension SMCReader: FanKeyReading {}
+
 /// The real sensors, read through `SMCReader`.
 public final class SMCFanSensors: FanSensing {
     private let reader: SMCReader
@@ -53,23 +63,34 @@ public final class SMCFanSensors: FanSensing {
     public func mode(fan: Int) -> Int? { value("F\(fan)md").map { Int($0) } }
 
     private func value(_ key: String) -> Double? {
+        if reader.double(key) == nil { reader.reconnect() }     // as above
         guard let value = reader.double(key), value.isFinite, value >= 0, value < 100_000 else { return nil }
         return value
     }
 
     /// The fans that have the keys `SMCWriter` knows, in the form it writes them.
-    /// Nil if the SMC did not say how many there are. A Mac whose fans use other
-    /// keys counts as having none that can be controlled.
-    public static func fans(_ reader: SMCReader) -> [Fan]? {
+    /// A Mac whose fans use other keys counts as having none that can be
+    /// controlled.
+    ///
+    /// Nil if anything went unanswered, which is worth another try: a fan that is
+    /// overlooked here is one that an earlier helper may have left held, and that
+    /// nobody would give back.
+    public static func fans(_ reader: FanKeyReading) -> [Fan]? {
         guard let count = reader.double("FNum"), count.isFinite, count >= 0 else { return nil }
-        return (0..<min(10, Int(count))).compactMap { index in
-            guard let mode = reader.describe("F\(index)md"), mode.type == "ui8 ", mode.size == 1,
-                  let target = reader.describe("F\(index)Tg"), target.type == "flt ", target.size == 4,
-                  let low = reader.double("F\(index)Mn"), let high = reader.double("F\(index)Mx"),
-                  let limits = FanLimits(minimum: low, maximum: high)
+        var fans: [Fan] = []
+        for index in 0..<min(10, Int(count)) {
+            let keys = ["md", "Tg", "Mn", "Mx"].map { "F\(index)" + $0 }
+            let present = keys.map(reader.has)
+            if present.contains(false) { continue }
+            guard !present.contains(nil),
+                  let mode = reader.describe(keys[0]), let target = reader.describe(keys[1]),
+                  let low = reader.double(keys[2]), let high = reader.double(keys[3])
             else { return nil }
-            return Fan(index: index, limits: limits)
+            guard mode.type == "ui8 ", mode.size == 1, target.type == "flt ", target.size == 4,
+                  let limits = FanLimits(minimum: low, maximum: high) else { continue }
+            fans.append(Fan(index: index, limits: limits))
         }
+        return fans
     }
 
     /// Every CPU and GPU sensor this machine has, by walking the SMC's own list.

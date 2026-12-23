@@ -26,20 +26,33 @@ final class NoWriter: FanWriting {
     func setTarget(_ rpm: Double, fan: Int) -> Bool { false }
 }
 
+/// The fans found, for `giveBackAnyway`.
+var fansFound: [Fan] = []
+
 /// launchd starts this early at boot, when the SMC may not answer yet.
 func makeFanController() -> FanController {
     for attempt in 0..<10 {
         if attempt > 0 { usleep(500_000) }
         if let reader = SMCReader(), let fans = SMCFanSensors.fans(reader), let writer = SMCWriter(fans: fans) {
-            return FanController(fans: fans, sensors: SMCFanSensors(reader: reader), writer: writer)
+            fansFound = fans
+            return FanController(fans: fans, sensors: SMCFanSensors(reader: reader), writer: writer,
+                                 isAwake: MacPower.isFullyAwake)
         }
     }
     return FanController(fans: [], sensors: NoSensors(), writer: NoWriter())
 }
 
+/// Over a connection of its own, in case the usual one is what is stuck.
+func giveBackAnyway() {
+    guard let writer = SMCWriter(fans: fansFound) else { return }
+    for fan in fansFound { _ = writer.setManual(false, fan: fan.index) }
+}
+
 let queue = DispatchQueue(label: HelperContract.label, qos: .userInitiated)
-let charge = ChargeController()
-let service = HelperService(queue: queue, fan: makeFanController(), charge: charge, power: PowerReporter())
+let limit = SystemChargeLimit()
+let charge = ChargeController(limiter: limit)
+let service = HelperService(queue: queue, fan: makeFanController(), charge: charge, power: PowerReporter(),
+                            lastResort: giveBackAnyway)
 
 // Before anything can take the fan, so that there is no moment in which a
 // signal would leave it held.
@@ -55,7 +68,12 @@ let signals = [SIGTERM, SIGINT, SIGHUP].map { number -> DispatchSourceSignal in
 }
 
 service.watchSleep()
-let chargeEvents = ChargeEvents { charge.tick() }
+let chargeEvents = ChargeEvents {
+    charge.tick()
+    guard limit.isStuck else { return }
+    _ = service.shutDown()
+    exit(EX_TEMPFAIL)       // for launchd to start another
+}
 let listener = NSXPCListener(machServiceName: HelperContract.label)
 service.run(on: listener)
 dispatchMain()

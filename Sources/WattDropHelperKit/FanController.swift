@@ -38,7 +38,8 @@ public final class FanController {
     /// app goes on renewing it, and each attempt would disturb the fan.
     static let pauseAfterFailure: TimeInterval = 30
     /// A sleep that was called off without notice is over by then. The clock
-    /// only runs while the Mac is awake.
+    /// stands still while the Mac sleeps, but not during the short wakes in
+    /// between, so it only counts once the Mac is awake for good.
     static let longestFallingAsleep: TimeInterval = 60
 
     private enum Holder {
@@ -50,6 +51,7 @@ public final class FanController {
     private let fans: [Fan]
     private let sensors: FanSensing
     private let writer: FanWriting
+    private let isAwake: () -> Bool
     private let now: () -> TimeInterval
 
     private var command = FanCommand.automatic
@@ -58,6 +60,7 @@ public final class FanController {
     private var leaseEnds: TimeInterval = 0
     private var refused: (command: FanCommand, until: TimeInterval)?
     private var fallingAsleep: TimeInterval?
+    private var hasWoken = false
 
     /// The last target written to each fan, in the order of `fans`.
     private var written: [Double] = []
@@ -71,12 +74,15 @@ public final class FanController {
     private var failedPasses = 0
     private var foreignPasses = 0
 
-    /// `now` has to be a clock that never goes back.
+    /// `isAwake` is false during the wakes that macOS makes for itself, with the
+    /// display off. `now` has to be a clock that never goes back.
     public init(fans: [Fan], sensors: FanSensing, writer: FanWriting,
+                isAwake: @escaping () -> Bool = { true },
                 now: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }) {
         self.fans = fans
         self.sensors = sensors
         self.writer = writer
+        self.isAwake = isAwake
         self.now = now
     }
 
@@ -101,7 +107,11 @@ public final class FanController {
             return try status()
         }
         if let since = fallingAsleep {
-            guard now() - since > Self.longestFallingAsleep else { return try status() }
+            guard isAwake() else {
+                fallingAsleep = now()
+                return try status()
+            }
+            guard hasWoken || now() - since > Self.longestFallingAsleep else { return try status() }
             fallingAsleep = nil
         }
         if let refused {
@@ -138,10 +148,11 @@ public final class FanController {
     public func willSleep() {
         release()
         fallingAsleep = now()
+        hasWoken = false
     }
 
     public func didWake() {
-        fallingAsleep = nil
+        hasWoken = true
     }
 
     /// With more than one fan, the fastest speaks for all.

@@ -31,7 +31,7 @@ public protocol ChargeStoring: AnyObject {
 /// the open folder and refuses links, so that nothing the file could be swapped
 /// for is followed.
 public final class ChargeStore: ChargeStoring {
-    public static let folder = "/Library/Application Support/WattDrop"
+    public static let folder = HelperInstallation.system.support
     static let name = "charge.json"
     private static let temporary = "charge.json.new"
     private static let largest = 16 * 1024

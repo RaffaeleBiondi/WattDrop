@@ -199,11 +199,18 @@ macOS asks for an administrator password. A short script then copies the helper 
 app to `/Library/PrivilegedHelperTools`, writes a LaunchDaemon to
 `/Library/LaunchDaemons` and starts it. Both files are named
 `io.github.raffaelebiondi.wattdrop.helper` and belong to root. launchd starts the helper
-at boot, and again if it crashes. A helper from another version is not used until it is
+at boot, and again if it crashes.
+
+The app sits in a folder that any program of yours can write to, so the helper inside it
+could be swapped while the password window is open. The app therefore knows the SHA-256 its
+helper was built with, and the script checks root's own copy against it before anything
+runs. This does not help if the whole app was replaced before you opened it.
+
+A helper from another version is not used until it is
 replaced, which takes the password again.
 
 Removing it gives the fan back, restores the charge limit from before the helper, and
-deletes the two files. If another program has set a limit since, that one stays.
+deletes the two files and what the helper remembered. If another program has set a limit since, that one stays.
 
 ### What it accepts, and from whom
 
@@ -211,7 +218,7 @@ The app talks to it over XPC. It can ask for eight things: the helper's version,
 the fan or read its state, to set the charge limit, charge to 100% once or read the
 charge state, a power report, and to put everything back before removal. No request can
 name an SMC key, a file or a command. Every value is checked again on the helper's side,
-and requests over 16 KB are refused.
+and requests over 16 KB are refused, as are more than 32 of a kind at a time.
 
 It writes two SMC keys per fan, the mode and the target speed, and macOS's setting for
 the charge limit. It keeps one small file, readable only by root, with what was asked and
@@ -246,10 +253,11 @@ While it holds the fan, the helper looks every 2 seconds:
 - Speeding up is immediate. Slowing down is gradual, and the curve follows the temperature
   down only once it has fallen by 3 °C.
 - The fan goes back to Apple's control if the sensors cannot be read, writes keep failing
-  or another program changes the fan, and before the Mac sleeps. After sleep the app's
-  next renewal takes it again.
+  or another program changes the fan, and before the Mac sleeps. The app's next renewal
+  takes it again once the Mac is awake for good: the short wakes that macOS makes during
+  the night do not count.
 - If the helper itself crashes, launchd starts a new one, and the first thing that does is
-  give the fan back.
+  give the fan back. One that hangs is noticed within half a minute and ends itself.
 
 A Mac whose fans use other keys than an M5's counts as having none that can be controlled.
 
@@ -299,7 +307,7 @@ on the 340 pt panel, and the colours are in
 [`Tone.swift`](Sources/WattDropKit/Tone.swift) with a test for text contrast.
 
 ```bash
-swift test                                  # 543 tests, no hardware needed
+swift test                                  # 553 tests, no hardware needed
 ./build.sh                                  # bundle without installing
 
 .build/release/WattDrop --probe            # current reading, balance check, runtime

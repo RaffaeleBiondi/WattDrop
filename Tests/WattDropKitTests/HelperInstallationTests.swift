@@ -1,3 +1,4 @@
+import CryptoKit
 import XCTest
 @testable import WattDropKit
 
@@ -21,7 +22,7 @@ final class HelperInstallationTests: XCTestCase {
         """.write(to: launchctl, atomically: true, encoding: .utf8)
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: launchctl.path)
         installation = HelperInstallation(
-            tools: folder.path + "/tools", daemons: folder.path + "/daemons",
+            tools: folder.path + "/tools", daemons: folder.path + "/daemons", support: folder.path + "/support",
             launchctl: launchctl.path, owner: "\(getuid()):\(getgid())")
     }
 
@@ -38,6 +39,10 @@ final class HelperInstallationTests: XCTestCase {
         try process.run()
         process.waitUntilExit()
         return process.terminationStatus
+    }
+
+    private func sha256(_ text: String) -> String {
+        SHA256.hash(data: Data(text.utf8)).map { String(format: "%02x", $0) }.joined()
     }
 
     private func contents(_ name: String) throws -> [String] {
@@ -62,7 +67,7 @@ final class HelperInstallationTests: XCTestCase {
             let source = bundle.appendingPathComponent("WattDropHelper")
             try name.write(to: source, atomically: true, encoding: .utf8)
 
-            XCTAssertEqual(try sh(["-c", installation.installScript(from: source.path)]), 0, name)
+            XCTAssertEqual(try sh(["-c", installation.installScript(from: source.path, sha256: sha256(name))]), 0, name)
             XCTAssertEqual(try String(contentsOfFile: installation.tool, encoding: .utf8), name)
             XCTAssertEqual(try mode(installation.tool), 0o755)
             XCTAssertEqual(try String(contentsOfFile: installation.plistPath, encoding: .utf8), try installation.plist())
@@ -76,7 +81,7 @@ final class HelperInstallationTests: XCTestCase {
     func testTheOldHelperIsStoppedBeforeTheNewOneStarts() throws {
         let source = folder.appendingPathComponent("WattDropHelper")
         try "x".write(to: source, atomically: true, encoding: .utf8)
-        XCTAssertEqual(try sh(["-c", installation.installScript(from: source.path)]), 0)
+        XCTAssertEqual(try sh(["-c", installation.installScript(from: source.path, sha256: sha256("x"))]), 0)
         let log = try String(contentsOf: folder.appendingPathComponent("log"), encoding: .utf8)
         let service = "system/" + HelperContract.label
         XCTAssertEqual(log.split(separator: "\n").map(String.init), [
@@ -87,10 +92,39 @@ final class HelperInstallationTests: XCTestCase {
     /// What is there keeps working if what should replace it cannot be copied.
     func testAFailedCopyLeavesTheOldHelperAlone() throws {
         try "old".write(toFile: installation.tool, atomically: true, encoding: .utf8)
-        XCTAssertNotEqual(try sh(["-c", installation.installScript(from: folder.path + "/absent")]), 0)
+        XCTAssertNotEqual(try sh(["-c", installation.installScript(from: folder.path + "/absent", sha256: sha256(""))]), 0)
         XCTAssertEqual(try String(contentsOfFile: installation.tool, encoding: .utf8), "old")
         XCTAssertEqual(try contents("tools"), [HelperContract.label])
         XCTAssertFalse(try contents("").contains("log"), "launchctl was never called")
+    }
+
+    /// Swapped while the password window was open, or for a link to a file that
+    /// only root can read.
+    func testAnotherHelperIsNotInstalled() throws {
+        try "old".write(toFile: installation.tool, atomically: true, encoding: .utf8)
+        let source = folder.appendingPathComponent("WattDropHelper")
+        try "swapped".write(to: source, atomically: true, encoding: .utf8)
+        let link = folder.appendingPathComponent("link")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: source)
+        for path in [source.path, link.path] {
+            XCTAssertNotEqual(try sh(["-c", installation.installScript(from: path, sha256: sha256("built"))]), 0)
+            XCTAssertEqual(try String(contentsOfFile: installation.tool, encoding: .utf8), "old")
+            XCTAssertEqual(try contents("tools"), [HelperContract.label], "no copy is left behind")
+        }
+        XCTAssertFalse(try contents("").contains("log"), "launchctl was never called")
+    }
+
+    func testRemovalForgetsTheChargeLimit() throws {
+        let support = folder.appendingPathComponent("support")
+        try FileManager.default.createDirectory(at: support, withIntermediateDirectories: true)
+        try "{}".write(to: support.appendingPathComponent("charge.json"), atomically: true, encoding: .utf8)
+        XCTAssertEqual(try sh(["-c", installation.uninstallScript()]), 0)
+        XCTAssertFalse(try contents("").contains("support"))
+
+        try FileManager.default.createDirectory(at: support, withIntermediateDirectories: true)
+        try "x".write(to: support.appendingPathComponent("other"), atomically: true, encoding: .utf8)
+        XCTAssertEqual(try sh(["-c", installation.uninstallScript()]), 0)
+        XCTAssertEqual(try contents("support"), ["other"], "nothing that is not ours")
     }
 
     func testRemovesItsTwoFilesAndNothingElse() throws {
@@ -108,7 +142,8 @@ final class HelperInstallationTests: XCTestCase {
         let system = HelperInstallation.system
         XCTAssertEqual(system.tool, "/Library/PrivilegedHelperTools/io.github.raffaelebiondi.wattdrop.helper")
         XCTAssertEqual(system.plistPath, "/Library/LaunchDaemons/io.github.raffaelebiondi.wattdrop.helper.plist")
-        let install = try system.installScript(from: "/Applications/WattDrop.app/Contents/Library/WattDropHelper")
+        let install = try system.installScript(
+            from: "/Applications/WattDrop.app/Contents/Library/WattDropHelper", sha256: sha256(""))
         XCTAssertTrue(install.contains("chown root:wheel \"$new_tool\""))
         XCTAssertTrue(install.contains("chown root:wheel \"$new_plist\""))
         // Checks the syntax without running anything.

@@ -175,6 +175,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             MainActor.assumeIsolated { self?.applyTheme() }
         }
 
+        _ = HelperInstaller.expected    // see there
         window = WindowController { [monitor, helper, proposal] navigation in
             WindowRoot(monitor: monitor, helper: helper, proposal: proposal, navigation: navigation)
         }

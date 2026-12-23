@@ -2,6 +2,19 @@ import Foundation
 import IOKit
 import IOKit.pwr_mgt
 
+public enum MacPower {
+    /// False during the short wakes that macOS makes for itself, with the display
+    /// off, after which it goes straight back to sleep. True when in doubt.
+    public static func isFullyAwake() -> Bool {
+        let root = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("IOPMrootDomain"))
+        guard root != 0 else { return true }
+        defer { IOObjectRelease(root) }
+        let value = IORegistryEntryCreateCFProperty(root, "System Capabilities" as CFString, nil, 0)
+        guard let bits = value?.takeRetainedValue() as? Int else { return true }
+        return bits & 2 != 0        // kIOPMSystemCapabilityGraphics
+    }
+}
+
 /// Tells when the Mac is about to sleep and when it is back.
 final class SleepWatcher {
     // These are macros in IOMessage.h, which Swift does not import.

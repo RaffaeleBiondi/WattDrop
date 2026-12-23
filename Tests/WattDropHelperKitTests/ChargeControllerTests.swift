@@ -9,18 +9,27 @@ private final class FakeLimit: ChargeLimitSetting {
     var isObeying = true
     var readError: ChargeError?
     var writeError: ChargeError?
+    /// Reads that still give the old limit after a write.
+    var lag = 0
+    private var coming: Int?
     private(set) var writes: [Int] = []
 
     init(_ limit: Int) { self.limit = limit }
 
     func read() throws -> Int {
         if let readError { throw readError }
+        if let next = coming {
+            if lag > 0 { lag -= 1 } else { limit = next; coming = nil }
+        }
         return limit
     }
     func write(_ percent: Int) throws {
+        // It goes through all the same, only later.
+        if writeError == .noAnswer { limit = percent }
         if let writeError { throw writeError }
         writes.append(percent)
-        if isObeying { limit = percent }
+        guard isObeying else { return }
+        if lag > 0 { coming = percent } else { limit = percent }
     }
 }
 
@@ -62,10 +71,12 @@ final class ChargeControllerTests: XCTestCase {
     private let store = FakeStore()
     private let watch = FakeWatch()
     private var time = Date(timeIntervalSince1970: 1_000_000)
+    private var isAwake = true
     private lazy var controller = make()
 
     private func make() -> ChargeController {
         ChargeController(limiter: limit, battery: battery, store: store, watch: watch,
+                         isAwake: { [unowned self] in isAwake }, restorePatience: 1,
                          now: { [unowned self] in time })
     }
 
@@ -476,7 +487,59 @@ final class ChargeControllerTests: XCTestCase {
         XCTAssertNil(store.record)
     }
 
+    /// The next to ask would otherwise take our own limit for the original.
+    func testRestoringWaitsUntilMacOSAgrees() throws {
+        _ = try controller.apply(settings(50))
+        limit.lag = 2
+        XCTAssertTrue(controller.restoreOriginal())
+        XCTAssertEqual(limit.limit, 80)
+        _ = try controller.apply(settings(50))
+        XCTAssertEqual(store.record?.original, 80)
+        limit.isObeying = false
+        XCTAssertFalse(controller.restoreOriginal())
+        XCTAssertEqual(store.record?.original, 80)
+    }
+
+    func testAnotherProgramsLimitIsWhatAFullChargeAndARemovalReturnTo() throws {
+        _ = try controller.apply(settings(50))
+        at(70)
+        limit.limit = 90
+        at(70)
+        _ = try controller.chargeToFullOnce(false)
+        XCTAssertEqual(limit.limit, 90)
+        _ = try controller.chargeToFullOnce(true)
+        XCTAssertEqual(limit.limit, 100)
+        at(80, cable: false)
+        XCTAssertEqual(limit.limit, 90)
+
+        _ = try controller.apply(settings(60))
+        XCTAssertTrue(controller.restoreOriginal())
+        XCTAssertEqual(limit.limit, 90)
+    }
+
     // MARK: failures
+
+    /// It may still go through, and then somebody has to know how to undo it.
+    func testARequestWithoutAnAnswerIsNotForgotten() throws {
+        limit.writeError = .noAnswer
+        _ = try controller.apply(settings(50))
+        XCTAssertEqual(store.record?.original, 80)
+        limit.writeError = nil
+        XCTAssertEqual(at(80).settings, settings(50))
+        XCTAssertTrue(controller.restoreOriginal())
+        XCTAssertEqual(limit.limit, 80)
+    }
+
+    func testASleepThatNeverCameIsForgotten() throws {
+        _ = try controller.apply(settings(80, from: 70))
+        controller.willSleep()
+        isAwake = false
+        at(75, after: 300)
+        XCTAssertEqual(limit.writes, [], "a short wake during the night")
+        isAwake = true
+        at(75, after: 61)
+        XCTAssertEqual(limit.writes, [75])
+    }
 
     func testNothingChangesWithoutAWayBack() {
         store.fails = true

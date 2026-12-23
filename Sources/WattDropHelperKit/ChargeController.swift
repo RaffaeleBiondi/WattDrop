@@ -24,6 +24,8 @@ public final class ChargeController: @unchecked Sendable {
     static let lookInterval: TimeInterval = 900
     /// A longer gap between ticks than this means that nobody was watching.
     static let absence: TimeInterval = 600
+    /// A sleep that was called off without notice is over by then.
+    static let longestFallingAsleep: TimeInterval = 60
 
     private struct Request {
         let percent: Int
@@ -39,6 +41,8 @@ public final class ChargeController: @unchecked Sendable {
     private let battery: ChargeReadingSource
     private let store: ChargeStoring
     private let watch: CalibrationWatching
+    private let isAwake: () -> Bool
+    private let restorePatience: TimeInterval
     private let now: () -> Date
     private let lock = NSRecursiveLock()
 
@@ -56,7 +60,7 @@ public final class ChargeController: @unchecked Sendable {
     private var held: Int?
     private var pause: Pause?
 
-    private var isAsleep = false
+    private var asleepSince: Date?
     private var lastTick: Date?
     /// The lowest charge since the last request or since the cable went in: a
     /// charge above the limit that has not risen is only on its way down.
@@ -66,15 +70,20 @@ public final class ChargeController: @unchecked Sendable {
     private var hasLooked = false
     private var lastLook: Date?
 
+    /// `restorePatience` is how long undoing everything waits for macOS to agree.
     public init(limiter: ChargeLimitSetting = SystemChargeLimit(),
                 battery: ChargeReadingSource = SystemChargeReading(),
                 store: ChargeStoring = ChargeStore(),
                 watch: CalibrationWatching = CalibrationLog(),
+                isAwake: @escaping () -> Bool = MacPower.isFullyAwake,
+                restorePatience: TimeInterval = 8,
                 now: @escaping () -> Date = Date.init) {
         self.limiter = limiter
         self.battery = battery
         self.store = store
         self.watch = watch
+        self.isAwake = isAwake
+        self.restorePatience = restorePatience
         self.now = now
         record = store.load()
     }
@@ -84,7 +93,7 @@ public final class ChargeController: @unchecked Sendable {
     public func apply(_ settings: ChargeSettings) throws -> ChargeStatus {
         try change { record, reading in
             let old = record.settings
-            if old?.limit != settings.limit || old?.resumeBelow != settings.resumeBelow || record.hasYielded {
+            if old?.limit != settings.limit || old?.resumeBelow != settings.resumeBelow {
                 record.isFilling = false
                 held = nil
             }
@@ -96,7 +105,8 @@ public final class ChargeController: @unchecked Sendable {
     }
 
     public func chargeToFullOnce(_ on: Bool) throws -> ChargeStatus {
-        if !on, lock.withLock({ record == nil }) { return status() }
+        // Another program's limit is not ours to change by calling something off.
+        if !on, lock.withLock({ record?.hasYielded ?? true }) { return status() }
         return try change { record, reading in
             guard !on || reading.externalPower else { throw ChargeError.noCable }
             record.fullOnce = on
@@ -115,10 +125,18 @@ public final class ChargeController: @unchecked Sendable {
 
     /// The limit from before the helper, unless another program has set one of
     /// its own since. False when that failed and is worth trying again.
+    ///
+    /// Waits until macOS reports it: the record is the only trace of that limit,
+    /// and whoever asks next would take the present one for it.
     public func restoreOriginal() -> Bool {
         lock.withLock {
             if let record, !record.hasYielded {
                 do { try limiter.write(record.original) } catch { return false }
+                let deadline = ProcessInfo.processInfo.systemUptime + restorePatience
+                while (try? limiter.read()) != record.original {
+                    guard ProcessInfo.processInfo.systemUptime < deadline else { return false }
+                    Thread.sleep(forTimeInterval: 0.2)
+                }
             }
             guard store.remove() else { return false }
             forget()
@@ -130,7 +148,10 @@ public final class ChargeController: @unchecked Sendable {
 
     public func tick() {
         lock.withLock {
-            guard record != nil, !isAsleep, let reading = battery.read() else { return }
+            if let asleepSince, isAwake(), hasPassed(Self.longestFallingAsleep, since: asleepSince) {
+                self.asleepSince = nil
+            }
+            guard record != nil, asleepSince == nil, let reading = battery.read() else { return }
             observe()
             do { try advance(reading) } catch { trouble = error.localizedDescription }
             lastTick = now()
@@ -141,19 +162,19 @@ public final class ChargeController: @unchecked Sendable {
     /// macOS is left with the limit itself.
     public func willSleep() {
         lock.withLock {
-            guard record != nil, !isAsleep else { return }
+            guard record != nil, asleepSince == nil else { return }
             if pause != nil, let reading = battery.read() {
                 pause = nil
                 observe()
                 try? register(reading)
             }
-            isAsleep = true
+            asleepSince = now()
         }
     }
 
     public func didWake() {
         lock.withLock {
-            isAsleep = false
+            asleepSince = nil
             if request?.isConfirmed == false { request?.at = now() }
             // Charged while asleep: holding the old value would drain it again.
             if let held, let reading = battery.read(), reading.percent >= held + Self.clearRise { self.held = nil }
@@ -170,11 +191,15 @@ public final class ChargeController: @unchecked Sendable {
             guard let reading = battery.read() else { throw ChargeError.noBattery }
             let present = try limiter.read()
             let before = (record, held, pause)
-            isAsleep = false
+            asleepSince = nil
             do {
-                var next = record ?? ChargeRecord(original: max(present, ChargeSettings.limits.lowerBound))
+                // A limit that another program set since is the one to go back to.
+                var next: ChargeRecord
+                if let record, !record.hasYielded { next = record } else {
+                    next = ChargeRecord(original: max(present, ChargeSettings.limits.lowerBound))
+                    next.lastCalibration = record?.lastCalibration
+                }
                 try edit(&next, reading)
-                next.hasYielded = false
                 try store.save(next)
                 record = next
                 // Asking for the same again is how a limit that macOS did not
@@ -287,7 +312,9 @@ public final class ChargeController: @unchecked Sendable {
         if isSettled, registered == wanted {
             request = Request(percent: wanted, at: now(), isConfirmed: true)
         } else {
-            try limiter.write(wanted)
+            // Without an answer it may still go through, so it counts as asked:
+            // forgetting it would leave a limit in force that nobody knows of.
+            do { try limiter.write(wanted) } catch ChargeError.noAnswer {}
             request = Request(percent: wanted, at: now(), isConfirmed: false)
             trouble = nil
         }

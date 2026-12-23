@@ -23,13 +23,19 @@ enum HelperInstaller {
         }
     }
 
+    /// What the helper inside this app has to be, written down when it was built.
+    /// Asked for when the app starts, so that a later change to the bundle, which
+    /// any program of the user could make, no longer counts.
+    static let expected = Bundle.main.object(forInfoDictionaryKey: "WattDropHelperSHA256") as? String
+
     static func install() async throws {
         let source = Bundle.main.bundleURL.appendingPathComponent("Contents/Library/WattDropHelper").path
-        guard FileManager.default.isExecutableFile(atPath: source) else { throw Failure.notInTheApp }
+        guard let expected, FileManager.default.isExecutableFile(atPath: source) else { throw Failure.notInTheApp }
         // Anyone can type an administrator's password here, but the helper would
         // then turn this user away.
         guard AdminGroup.contains(getuid()) else { throw Failure.notAnAdministrator }
-        try await run(HelperInstallation.system.installScript(from: source), prompt: HelperInstallation.installPrompt)
+        try await run(HelperInstallation.system.installScript(from: source, sha256: expected),
+                      prompt: HelperInstallation.installPrompt)
     }
 
     static func uninstall() async throws {
@@ -42,6 +48,8 @@ enum HelperInstaller {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
         process.arguments = HelperInstallation.arguments(script: script, prompt: prompt)
+        // The shell would otherwise take the user's environment along to root.
+        process.environment = ["PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "HOME": NSHomeDirectory()]
         process.standardInput = FileHandle.nullDevice
         process.standardOutput = FileHandle.nullDevice
         let errors = Pipe()

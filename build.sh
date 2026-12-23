@@ -20,6 +20,9 @@ mkdir -p "$OUT/Contents/MacOS" "$OUT/Contents/Resources" "$OUT/Contents/Library"
 cp ".build/release/${APP_NAME}" "$OUT/Contents/MacOS/${APP_NAME}"
 # Does nothing here. The app copies it to /Library, and only if asked to.
 cp .build/release/WattDropHelper "$OUT/Contents/Library/"
+# Signed before it is measured: signing changes the file.
+codesign --force --sign - "$OUT/Contents/Library/WattDropHelper" 2>/dev/null || true
+HELPER_SHA256=$(shasum -a 256 < "$OUT/Contents/Library/WattDropHelper" | cut -d ' ' -f 1)
 
 cp Assets/AppIcon.icns Assets/MenuBarIcon*.png LICENSE "$OUT/Contents/Resources/"
 
@@ -36,6 +39,8 @@ cat > "$OUT/Contents/Info.plist" <<PLIST
     <key>CFBundleShortVersionString</key><string>${VERSION}</string>
     <key>CFBundleVersion</key><string>${VERSION}</string>
     <key>CFBundleIconFile</key><string>AppIcon</string>
+    <!-- The only helper this app will install. -->
+    <key>WattDropHelperSHA256</key><string>${HELPER_SHA256}</string>
     <key>LSMinimumSystemVersion</key><string>14.0</string>
     <!-- Menu-bar only: a Dock tile appears just while the window is open. -->
     <key>LSUIElement</key><true/>
@@ -44,7 +49,6 @@ cat > "$OUT/Contents/Info.plist" <<PLIST
 </plist>
 PLIST
 
-codesign --force --sign - "$OUT/Contents/Library/WattDropHelper" 2>/dev/null || true
 codesign --force --sign - "$OUT" 2>/dev/null || echo "    (ad-hoc signing skipped)"
 echo "==> built $OUT"
 

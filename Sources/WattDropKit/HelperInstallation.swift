@@ -6,6 +6,7 @@ public struct HelperInstallation {
     /// Where Apple's own tools for this put them too.
     public static let system = HelperInstallation(
         tools: "/Library/PrivilegedHelperTools", daemons: "/Library/LaunchDaemons",
+        support: "/Library/Application Support/WattDrop",
         launchctl: "/bin/launchctl", owner: "root:wheel")
 
     /// For the app's Login Items entry, so that it goes by the app's name.
@@ -13,13 +14,16 @@ public struct HelperInstallation {
 
     private let tools: String
     private let daemons: String
+    /// Where the helper keeps what it has to remember.
+    public let support: String
     private let launchctl: String
     private let owner: String
 
     /// Anything but `system` is for tests.
-    init(tools: String, daemons: String, launchctl: String, owner: String) {
+    init(tools: String, daemons: String, support: String, launchctl: String, owner: String) {
         self.tools = tools
         self.daemons = daemons
+        self.support = support
         self.launchctl = launchctl
         self.owner = owner
     }
@@ -45,7 +49,11 @@ public struct HelperInstallation {
     /// Copies next to the destination and renames, so that a half-written file
     /// is never run and nobody but root can touch it on the way. Whatever fails
     /// before the old helper is stopped leaves the old one running.
-    public func installScript(from source: String) throws -> String {
+    ///
+    /// The app belongs to the user, so any program of theirs could swap the file
+    /// inside it while the password window is open. What is compared with
+    /// `sha256` is therefore root's own copy, which nobody can touch any more.
+    public func installScript(from source: String, sha256: String) throws -> String {
         """
         set -eu
         umask 022
@@ -64,6 +72,8 @@ public struct HelperInstallation {
 
         new_tool=$(mktemp "$tool.XXXXXX")
         cp -X -- "$source" "$new_tool"
+        found=$(shasum -a 256 < "$new_tool")
+        [ "${found%% *}" = \(Self.quoted(sha256)) ] || { echo \(Self.quoted(Self.wrongHelper)) >&2; exit 1; }
         chown \(owner) "$new_tool"
         chmod 0755 "$new_tool"
 
@@ -81,7 +91,10 @@ public struct HelperInstallation {
         """
     }
 
-    /// Removes the two files that were installed, by name.
+    static let wrongHelper = "The helper inside the app is not the one it was built with."
+
+    /// Removes the two files that were installed, by name, and what the helper
+    /// remembered: a later one must not carry on with an old limit.
     public func uninstallScript() -> String {
         """
         set -eu
@@ -89,7 +102,8 @@ public struct HelperInstallation {
         export PATH
 
         \(stop)
-        rm -f -- \(Self.quoted(tool)) \(Self.quoted(plistPath))
+        rm -f -- \(Self.quoted(tool)) \(Self.quoted(plistPath)) \(Self.quoted(support + "/charge.json"))
+        rmdir -- \(Self.quoted(support)) 2>/dev/null || true
 
         """
     }

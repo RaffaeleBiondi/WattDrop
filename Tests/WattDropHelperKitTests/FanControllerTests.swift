@@ -431,6 +431,53 @@ final class FanControllerTests: XCTestCase {
         XCTAssertEqual(try fan.apply(.fixed(rpm: 4000)).command, .fixed(rpm: 4000))
     }
 
+    /// macOS wakes for a few seconds at a time during the night, without a word.
+    func testShortWakesDoNotCountAsBeingAwake() throws {
+        let mac = FakeFans()
+        var isAwake = true
+        let fan = FanController(fans: [Fan(index: 0, limits: FanLimits(minimum: 2317, maximum: 6550)!)],
+                                sensors: mac, writer: mac, isAwake: { isAwake }, now: { mac.clock })
+        fan.willSleep()
+        isAwake = false
+        for _ in 0..<30 {
+            mac.clock += 10
+            XCTAssertEqual(try fan.apply(.fixed(rpm: 4000)).command, .automatic)
+        }
+        fan.didWake()
+        XCTAssertEqual(try fan.apply(.fixed(rpm: 4000)).command, .automatic, "told, but only for a moment")
+        isAwake = true
+        XCTAssertEqual(try fan.apply(.fixed(rpm: 4000)).command, .fixed(rpm: 4000))
+    }
+
+    // MARK: finding the fans
+
+    private struct FakeKeys: FanKeyReading {
+        var values: [String: Double] = ["FNum": 1, "F0md": 0, "F0Tg": 3000, "F0Mn": 2317, "F0Mx": 6550]
+        /// Present, but this read fails.
+        var failing: Set<String> = []
+        /// Not even their presence is known.
+        var unknown: Set<String> = []
+
+        func double(_ key: String) -> Double? { failing.union(unknown).contains(key) ? nil : values[key] }
+        func has(_ key: String) -> Bool? { unknown.contains(key) ? nil : values[key] != nil }
+        func describe(_ key: String) -> (type: String, size: Int, bytes: [UInt8])? {
+            guard double(key) != nil else { return nil }
+            return key.hasSuffix("md") ? ("ui8 ", 1, [0]) : ("flt ", 4, [0, 0, 0, 0])
+        }
+    }
+
+    /// One left out by mistake might be one that a dead helper still holds.
+    func testAFanThatCannotBeReadIsNotOverlooked() {
+        XCTAssertEqual(SMCFanSensors.fans(FakeKeys())?.count, 1)
+        for key in ["FNum", "F0md", "F0Tg", "F0Mn", "F0Mx"] {
+            XCTAssertNil(SMCFanSensors.fans(FakeKeys(failing: [key])), key)
+            XCTAssertNil(SMCFanSensors.fans(FakeKeys(unknown: [key])), key)
+        }
+        var other = FakeKeys()
+        other.values["F0md"] = nil
+        XCTAssertEqual(SMCFanSensors.fans(other), [], "a Mac with other keys")
+    }
+
     // MARK: how many fans
 
     func testAMacWithoutAFanSaysSo() {

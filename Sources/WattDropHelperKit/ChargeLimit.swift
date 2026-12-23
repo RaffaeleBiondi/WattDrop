@@ -4,12 +4,13 @@ import WattDropKit
 
 /// What can go wrong with a charge request, in words for the page.
 public enum ChargeError: LocalizedError, Equatable {
-    case unavailable, noAnswer, notRoot, notSaved, noBattery, noCable, noRecord
+    case unavailable, noAnswer, busy, notRoot, notSaved, noBattery, noCable, noRecord
 
     public var errorDescription: String? {
         switch self {
         case .unavailable: return "A charge limit is not available on this macOS."
         case .noAnswer: return "macOS does not report its charge limit."
+        case .busy: return "macOS has not answered about its charge limit yet."
         case .notRoot: return "Only the helper can change the charge limit."
         case .notSaved: return "macOS did not store the charge limit."
         case .noBattery: return "The battery cannot be read."
@@ -23,6 +24,8 @@ public enum ChargeError: LocalizedError, Equatable {
 public protocol ChargeLimitSetting: AnyObject {
     func read() throws -> Int
     /// Returns once the request is handed over, before macOS has acted on it.
+    /// `ChargeError.noAnswer` means that it may still go through; after any other
+    /// error it will not.
     func write(_ percent: Int) throws
 }
 
@@ -32,10 +35,16 @@ public final class SystemChargeLimit: ChargeLimitSetting, @unchecked Sendable {
     private static let patience: DispatchTimeInterval = .seconds(3)
     private let queue = DispatchQueue(label: "WattDrop.charge-limit", qos: .utility)
     private let lock = NSLock()
-    /// A call has not come back yet. Nothing more is queued behind it.
-    private var isBusy = false
+    /// Since when a call has not come back. Nothing more is queued behind it.
+    private var busySince: TimeInterval?
 
     public init() {}
+
+    /// A call that has not come back for minutes never will, and only a new
+    /// process can ask again.
+    public var isStuck: Bool {
+        lock.withLock { busySince.map { ProcessInfo.processInfo.systemUptime - $0 > 300 } ?? false }
+    }
 
     public func read() throws -> Int { try check(ask { wd_charge_limit_read() }) }
 
@@ -48,15 +57,16 @@ public final class SystemChargeLimit: ChargeLimitSetting, @unchecked Sendable {
 
     private func ask(_ question: @escaping @Sendable () -> Int32) throws -> Int32 {
         let isFree = lock.withLock {
-            defer { isBusy = true }
-            return !isBusy
+            guard busySince == nil else { return false }
+            busySince = ProcessInfo.processInfo.systemUptime
+            return true
         }
-        guard isFree else { throw ChargeError.noAnswer }
+        guard isFree else { throw ChargeError.busy }
         let answer = Answer()
         let done = DispatchSemaphore(value: 0)
         queue.async { [self] in
             answer.code = question()
-            lock.withLock { isBusy = false }
+            lock.withLock { busySince = nil }
             done.signal()
         }
         guard done.wait(timeout: .now() + Self.patience) == .success else { throw ChargeError.noAnswer }
