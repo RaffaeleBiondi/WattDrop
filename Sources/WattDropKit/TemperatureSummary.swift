@@ -97,9 +97,13 @@ public struct TemperatureHistory: Equatable, Sendable {
     /// was opened and what the sensor reads now.
     private static func halved(_ line: [Point]) -> [Point] {
         let end = line.count - 1
-        return [line[0]] + stride(from: 1, to: end, by: 2).map { i in
-            i + 1 < end && line[i + 1].celsius > line[i].celsius ? line[i + 1] : line[i]
-        } + [line[end]]
+        var kept = [line[0]]
+        for i in stride(from: 1, to: end, by: 2) {
+            let next = i + 1 < end ? line[i + 1] : line[i]
+            kept.append(next.celsius > line[i].celsius ? next : line[i])
+        }
+        kept.append(line[end])
+        return kept
     }
 
     public subscript(_ group: TemperatureReading.Group) -> [Point] { points[group] ?? [] }

@@ -101,9 +101,9 @@ public struct SankeyLayout: Equatable, Sendable {
         if flows.sources.count <= 1, flows.sinks.count <= 1 { return 1.6 * config.minHeights.adapter }
         let simple = 2.5 * config.minHeights.adapter
         let slack = 0.5 * config.minHeights.adapter
-        let tallest = [flows.sources, flows.sinks].map { column in
-            column.reduce(0) { $0 + config.minHeights[$1.id] }
-                + CGFloat(max(0, column.count - 1)) * config.nodePadding
+        let tallest = [flows.sources, flows.sinks].map { column -> CGFloat in
+            let gaps = CGFloat(max(0, column.count - 1)) * config.nodePadding
+            return column.reduce(gaps) { $0 + config.minHeights[$1.id] }
         }.max() ?? 0
         return max(simple, tallest + slack)
     }
