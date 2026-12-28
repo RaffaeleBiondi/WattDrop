@@ -22,7 +22,8 @@ final class ChargeProposal: ObservableObject {
 struct PanelRoot: View {
     @ObservedObject var monitor: PowerMonitor
     @ObservedObject var helper: HelperModel
-    let openWindow: () -> Void
+    @ObservedObject var stayAwake: StayAwakeModel
+    let openWindow: (WindowPage?) -> Void
     /// For a limit below the present charge, which drains the battery and
     /// deserves a word first.
     let propose: (ChargeSettings) -> Void
@@ -98,6 +99,10 @@ struct PanelRoot: View {
             fan: monitor.panelFanRPM == nil ? nil
                 : AnyView(FanRow(rpm: monitor.panelFanRPM, hottest: monitor.panelHottest, status: helper.fan, s: s,
                                  onChoose: helper.isReady ? { setFan(atFullSpeed: $0) } : nil)),
+            stayAwake: AnyView(StayAwakeRow(model: stayAwake, s: s, isLive: stayAwake.isPanelOpen,
+                                            hasHelper: helper.isReady,
+                                            onOpenPage: { openWindow(.stayAwake) })),
+            stayAwakeNote: StayAwakeText.note(stayAwake.state.hold),
             historyWindow: Binding(get: { settings.historyWindow }, set: {
                 settings.historyWindow = $0
                 monitor.historyWindow = $0
@@ -106,7 +111,7 @@ struct PanelRoot: View {
             hasBattery: monitor.hasBattery,
             onLimitChange: { drag(draggable.with(limit: Int(($0 * 100).rounded()))) },
             onFloorChange: { drag(draggable.with(resumeBelow: Int(($0 * 100).rounded()))) },
-            onOpenWindow: openWindow
+            onOpenWindow: { openWindow(nil) }
         )
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
     }
@@ -155,13 +160,15 @@ struct WindowRoot: View {
     @ObservedObject var monitor: PowerMonitor
     @ObservedObject var helper: HelperModel
     @ObservedObject var proposal: ChargeProposal
+    @ObservedObject var stayAwake: StayAwakeModel
     let navigation: WindowNavigation
     @ObservedObject var settings = Settings.shared
 
     var body: some View {
         MainWindow(
             navigation: navigation, settings: settings, helper: helper,
-            data: WindowData(monitor, hottest: monitor.panelHottest, fanRPM: monitor.panelFanRPM),
+            data: WindowData(monitor, hottest: monitor.panelHottest, fanRPM: monitor.panelFanRPM,
+                             stayAwake: stayAwake),
             onHistoryWindow: { monitor.historyWindow = $0 }
         ) {
             PageScaffold(title: "Battery") { _ in

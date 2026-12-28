@@ -96,6 +96,19 @@ final class Settings: ObservableObject {
             .flatMap { try? JSONDecoder().decode(FanPreferences.self, from: $0) } ?? FanPreferences()
         hiddenSeries = Set((defaults.stringArray(forKey: "hiddenSeries") ?? [])
             .compactMap(HistorySeries.init(rawValue:)))
+        offerStayAwake()
+    }
+
+    /// A control is of no use where nobody finds it, so this one section starts
+    /// out in the panel, once. Whoever takes it out does not get it back.
+    private func offerStayAwake() {
+        guard !defaults.bool(forKey: "offeredStayAwake") else { return }
+        defaults.set(true, forKey: "offeredStayAwake")
+        panelSections = PanelLayout.adding(.stayAwake, to: panelSections)
+        openSections.insert(.stayAwake)
+        // Changes made while an object is being set up are not stored by it.
+        defaults.set(panelSections.map(\.rawValue), forKey: "panelSections")
+        defaults.set(openSections.rawValue, forKey: "openSections")
     }
 
     /// Asked the first time a charge limit is in force, so that whoever sets none

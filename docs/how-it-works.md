@@ -191,6 +191,24 @@ The app itself is read-only. It opens the SMC user client for reading and never 
 a key, and the code that can write is not linked into it. It makes no network
 connections.
 
+### Stay awake
+
+WattDrop makes the request `caffeinate` makes: a power assertion against idle sleep, and a
+second one for the display if that is to stay on. They need no rights and do not depend on
+the chip. macOS withdraws them by itself when the app is gone, even after a crash.
+
+They do not prevent sleep that someone asks for, by closing the lid or from the Apple menu.
+**Lid closed** goes through the [helper](#the-lid).
+
+When the lid closes and there is no other display, the app turns the display off, as nobody
+can see it. When it ends with the lid still closed, the app puts the Mac to sleep, which macOS
+does not catch up on by itself. It also ends when macOS reports a critical temperature, or
+at 5% on battery even if no charge was chosen.
+
+`StayAwake` decides, and nothing is polled for it: the app looks again when macOS announces a
+change of power, displays or running apps, and one timer waits for the end of a session.
+Core Animation moves the water, and only while the panel or the page is open.
+
 ## The helper
 
 Fan control, the charge limit and the readings above need root. They live in a separate
@@ -234,15 +252,16 @@ deletes the two files and what the helper remembered. If another program has set
 
 ### What it accepts, and from whom
 
-The app talks to it over XPC. It can ask for eight things: the helper's version, to set
+The app talks to it over XPC. It can ask for nine things: the helper's version, to set
 the fan or read its state, to set the charge limit, charge to 100% once or read the
-charge state, a power report, and to put everything back before removal. No request can
+charge state, to stay awake with the lid closed or no longer, a power report, and to put
+everything back before removal. No request can
 name an SMC key, a file or a command. Every value is checked again on the helper's side,
 and requests over 16 KB are refused, as are more than 32 of a kind at a time.
 
-It writes two SMC keys per fan, the mode and the target speed, and macOS's setting for
-the charge limit. It keeps one small file, readable only by root, with what was asked and
-the limit to restore.
+It writes two SMC keys per fan, the mode and the target speed, and macOS's settings for
+the charge limit and for sleep. It keeps one small file, readable only by root, with what was
+asked and the limit to restore, and an empty one while it keeps the Mac from sleeping.
 
 It obeys only the user at the screen, and only if they are an administrator, checked
 again at each order.
@@ -252,7 +271,23 @@ calling. WattDrop is signed ad hoc, without a developer certificate, and such a 
 proves nothing about who made a program. So any other program running as that same user
 can ask the helper for the same things. What it could do is bounded: change the fan
 within its limits and above the safety floor, change the charge limit, which can run the
-battery down to 20%, and read power figures. If that is too much, do not install the helper.
+battery down to 20%, keep the Mac from sleeping, and read power figures. If that is too much, do not install the helper.
+
+### The lid
+
+No app can ask macOS to stay awake with the lid closed. The only switch is the one behind
+`pmset disablesleep`, which turns off all sleep, also from the Apple menu, and outlives a
+restart. So the helper holds it like the fan, for as long as the app keeps asking:
+
+- The app renews its request every 20 seconds. After 60 without one, because it quit, hung or
+  crashed, the helper turns sleep on again.
+- Before turning sleep off, the helper leaves a mark on the disk. A helper that starts and finds
+  one turns sleep on first, so neither a crash nor a restart leaves a Mac that cannot sleep.
+  Removing the helper does the same.
+- If sleep was already off, by hand for example, the helper leaves it as it is, then and after.
+
+`pmset -g | grep SleepDisabled` shows 1 while it is held. This has been tested with stand-ins
+for macOS's switch, and not yet with a lid.
 
 ### The fan
 
@@ -353,7 +388,7 @@ on the 340 pt panel, and the colours are in
 [`Tone.swift`](Sources/WattDropKit/Tone.swift) with a test for text contrast.
 
 ```bash
-swift test                                  # 593 tests, no hardware needed
+swift test                                  # 657 tests, no hardware needed
 ./build.sh                                  # bundle without installing
 
 .build/release/WattDrop --probe            # current reading, balance check, runtime
@@ -374,7 +409,8 @@ swift test                                  # 593 tests, no hardware needed
 .build/release/WattDrop --render-history out.png --window 24h
 ```
 
-`--render` draws the panel offscreen. States: `charging`, `battery`, `full`,
+`--render` draws the panel offscreen. With `--open stayawake`, `--awake` takes `off`,
+`session`, `endless`, `app` or `low`. States: `charging`, `battery`, `full`,
 `sample`, `charging-phone`, `charging-three`, `battery-two`, `assist-phone` and
 `trickle`. It shows every section in the usual order, or those given with
 `--sections temperatures,fan`; `--open` says which of them are open.
@@ -524,6 +560,9 @@ Sources/WattDropKit/     no UI, fully tested
   HelperInstallation.swift the scripts that install and remove the helper
   AdminGroup.swift        whether a user is an administrator
   AwakeHolders.swift      what prevents sleep
+  StayAwake.swift         whether to keep the Mac awake, and the scale of the dial
+  SleepAssertion.swift    the request to macOS
+  MacLid.swift            whether the lid is closed, and sleep turned off
   Format.swift            how figures are written
 Sources/PowerUIShim/     the private framework behind the charge limit
 Sources/WattDropHelper/  main.swift, which launchd runs as root
@@ -540,6 +579,7 @@ Sources/WattDropHelperKit/ what that is made of, never linked into the app
   ChargeBattery.swift     charge, cable and battery temperature
   ChargeEvents.swift      when to look at them
   ChargeStore.swift       what outlives the helper
+  LidController.swift     sleep with the lid closed
   CalibrationWatch.swift  finds a recalibration in the system log
   PowerReporter.swift     whole-CPU power and system processes, on request
   ChildProcess.swift      runs powermetrics
@@ -562,6 +602,10 @@ Sources/WattDrop/        the app
   MenuBarPage.swift, GeneralPage.swift    a page each
   FanView.swift           the fan's page, and its row in the panel
   FanCurveEditor.swift    the curve, drawn by hand
+  StayAwakeModel.swift    follows the Mac and holds the request
+  LidWatcher.swift        hears the lid close
+  StayAwakeDial.swift     the ring and the water
+  StayAwakeView.swift     the section, the page and the menu
   TemperatureView.swift   the temperatures, on their page and in the panel
   HelperModel.swift       what the app knows about the helper
   HelperClient.swift      talks to it over XPC

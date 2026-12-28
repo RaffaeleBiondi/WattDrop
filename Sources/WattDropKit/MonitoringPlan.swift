@@ -13,6 +13,9 @@ public struct PanelSections: OptionSet, Hashable, Sendable {
     public static let awake = PanelSections(rawValue: 16)
     public static let temperatures = PanelSections(rawValue: 32)
     public static let fan = PanelSections(rawValue: 64)
+    /// The controls that keep the Mac awake, not the list of what does. They
+    /// follow announcements from macOS and need nothing measured.
+    public static let stayAwake = PanelSections(rawValue: 128)
 }
 
 /// Everything the app does repeatedly, given what is on screen.

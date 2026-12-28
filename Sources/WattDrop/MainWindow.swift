@@ -20,17 +20,18 @@ struct WindowData {
     var hardware: HardwareBreakdown?
     var hottest: Double?
     var fanRPM: Double?
+    var stayAwake: StayAwakeModel?
 }
 
 extension WindowData {
     /// What the monitor holds now. The two readings are the only ones that do
     /// not come from it yet.
     @MainActor
-    init(_ monitor: PowerMonitor, hottest: Double?, fanRPM: Double?) {
+    init(_ monitor: PowerMonitor, hottest: Double?, fanRPM: Double?, stayAwake: StayAwakeModel? = nil) {
         self.init(snapshot: monitor.panelSnapshot, hasBattery: monitor.hasBattery, rows: monitor.panelRows,
                   runtimeText: monitor.panelRuntime, charge: monitor.panelCharge, session: monitor.panelSession,
                   awake: monitor.panelAwake, history: monitor.panelHistory, hardware: monitor.panelHardware,
-                  hottest: hottest, fanRPM: fanRPM)
+                  hottest: hottest, fanRPM: fanRPM, stayAwake: stayAwake)
     }
 }
 
@@ -94,6 +95,12 @@ struct MainWindow<Battery: View, Fan: View, Temperatures: View>: View {
                 settings.historyWindow = $0
                 onHistoryWindow($0)
             }), hidden: $settings.hiddenSeries)
+        case .stayAwake:
+            if let model = data.stayAwake {
+                PageScaffold(title: "Stay Awake") { width in
+                    StayAwakePage(model: model, helper: helper, awake: data.awake, width: width)
+                }
+            }
         case .menuBar:
             MenuBarPage(data: data, sections: $settings.panelSections, style: $settings.menuBarStyle,
                         batteryIcon: $settings.showsBatteryIcon, open: settings.openSections,
@@ -165,6 +172,7 @@ extension WindowPage {
         case .temperatures: "Temperatures"
         case .power: "Power"
         case .history: "History"
+        case .stayAwake: "Stay Awake"
         case .menuBar: "Menu Bar"
         case .general: "General"
         }
@@ -178,6 +186,7 @@ extension WindowPage {
         case .temperatures: "thermometer.medium"
         case .power: "bolt"
         case .history: "chart.xyaxis.line"
+        case .stayAwake: "sun.max"
         case .menuBar: "menubar.rectangle"
         case .general: "gearshape"
         }

@@ -37,6 +37,9 @@ struct PanelView: View {
     /// In place of the one-line readings above.
     var temperatures: AnyView?
     var fan: AnyView?
+    /// The controls that keep the Mac awake, and what they are doing.
+    var stayAwake: AnyView?
+    var stayAwakeNote: String?
     var historyWindow: Binding<PowerHistory.Window> = .constant(.oneHour)
     var hiddenSeries: Binding<Set<HistorySeries>> = .constant([])
     /// False renders only the pill and the diagram.
@@ -116,7 +119,7 @@ struct PanelView: View {
             if !shown.isEmpty {
                 VStack(alignment: .leading, spacing: s(Ref.barGap)) {
                     ForEach(shown, id: \.self) { id in
-                        section(id.title, id) { contents(of: id) }
+                        section(id.title, id, note: id == .stayAwake ? stayAwakeNote : nil) { contents(of: id) }
                     }
                 }
                 .padding(.top, s(Ref.sectionGap - Ref.barGap))
@@ -164,6 +167,8 @@ struct PanelView: View {
             }
         case .battery:
             BatteryHealthView(snapshot: snapshot, s: s)
+        case .stayAwake:
+            stayAwake
         case .awake:
             AwakeView(rows: awake, s: s)
         default:
@@ -172,9 +177,9 @@ struct PanelView: View {
     }
 
     private func section<Content: View>(
-        _ title: String, _ id: PanelSections, @ViewBuilder content: () -> Content
+        _ title: String, _ id: PanelSections, note: String?, @ViewBuilder content: () -> Content
     ) -> some View {
-        CollapsibleSection(title: title, isOpen: open.contains(id), s: s,
+        CollapsibleSection(title: title, note: note, isOpen: open.contains(id), s: s,
                            toggle: { onToggle?(id) }, content: content)
     }
 
@@ -283,6 +288,7 @@ extension PanelSections {
         case .temperatures: "Temperatures"
         case .fan: "Fan"
         case .battery: "Battery Health"
+        case .stayAwake: "Stay Awake"
         case .awake: "Keeping the Mac Awake"
         default: ""
         }

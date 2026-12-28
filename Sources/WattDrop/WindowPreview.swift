@@ -126,8 +126,21 @@ enum WindowPreview {
                              duration: "42m", icon: nil)],
             history: HistoryPage(HistoryPreview.sampleDay(), window: .day),
             hardware: HardwarePreview.sample("report"),
-            hottest: hottest, fanRPM: fan.rpm)
+            hottest: hottest, fanRPM: fan.rpm, stayAwake: stayAwake("session"))
     }()
+
+    /// Off, halfway through a session, without an end, held by an app, or on a
+    /// low battery.
+    static func stayAwake(_ state: String) -> StayAwakeModel {
+        var rules = StayAwakeRules()
+        var situation = StayAwakeSituation(isPluggedIn: true, charge: 62, runningApps: ["com.apple.dt.Xcode"])
+        if state == "app" { rules.apps = [StayAwakeApp(id: "com.apple.dt.Xcode", name: "Xcode")] }
+        if state == "low" { situation.isPluggedIn = false; situation.charge = 14 }
+        var awake = StayAwake(rules: rules, situation: situation)
+        if state == "session" { awake.start(.minutes(120), at: Date(timeIntervalSinceNow: -2715)) }
+        if state == "endless" { awake.start(.untilStopped, at: Date()) }
+        return StayAwakeModel(fixed: awake, length: state == "endless" ? .untilStopped : .minutes(120))
+    }
 
     /// Following the standard curve.
     static let fan: FanStatus = {

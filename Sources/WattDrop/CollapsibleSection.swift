@@ -7,6 +7,8 @@ import SwiftUI
 /// it is the monitor's job; see `MonitoringPlan`.
 struct CollapsibleSection<Content: View>: View {
     let title: String
+    /// Shown at the far end, open or closed, such as what is in force.
+    var note: String?
     let isOpen: Bool
     let s: Scale
     let toggle: () -> Void
@@ -24,6 +26,12 @@ struct CollapsibleSection<Content: View>: View {
                     Text(title)
                         .font(.system(size: s(Ref.sectionFontSize), weight: .semibold))
                     Spacer(minLength: 0)
+                    if let note {
+                        Text(note)
+                            .font(.system(size: s(Ref.runtimeCaptionSize)))
+                            .foregroundStyle(palette.muted)
+                            .lineLimit(1)
+                    }
                     Image(systemName: "chevron.down")
                         .font(.system(size: s(Ref.sectionChevron), weight: .semibold))
                         .foregroundStyle(palette.muted)
@@ -39,7 +47,7 @@ struct CollapsibleSection<Content: View>: View {
             .buttonStyle(.plain)
             .onHover { isHovered = $0 }
             .accessibilityAddTraits(.isHeader)
-            .accessibilityValue(isOpen ? "expanded" : "collapsed")
+            .accessibilityValue([note, isOpen ? "expanded" : "collapsed"].compactMap { $0 }.joined(separator: ", "))
             if isOpen { content }
         }
         .padding(.bottom, isOpen ? s(Ref.openGap) : 0)

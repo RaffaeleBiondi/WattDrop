@@ -46,6 +46,8 @@ struct AwakeRow: Identifiable, Equatable {
 struct AwakeView: View {
     let rows: [AwakeRow]
     let s: Scale
+    /// Nil for the panel's own.
+    var width: CGFloat?
 
     @Environment(\.colorScheme) private var scheme
 
@@ -60,7 +62,7 @@ struct AwakeView: View {
             VStack(spacing: 0) {
                 ForEach(rows) { row in
                     InfoRow(symbol: "gearshape", icon: row.icon, name: row.holder.name,
-                            detail: detail(row.holder.reason), value: row.duration ?? "", s: s)
+                            detail: detail(row.holder.reason), value: row.duration ?? "", s: s, width: width)
                 }
             }
         }
@@ -134,6 +136,8 @@ struct InfoRow: View {
     let detail: String?
     let value: String
     let s: Scale
+    /// Nil for the panel's own.
+    var width: CGFloat?
 
     @Environment(\.colorScheme) private var scheme
 
@@ -168,7 +172,7 @@ struct InfoRow: View {
                 .fixedSize()
         }
         .padding(.horizontal, s(Ref.rowInset))
-        .frame(width: s(Ref.contentWidth), height: s(Ref.rowHeight))
+        .frame(width: width ?? s(Ref.contentWidth), height: s(Ref.rowHeight))
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
     }

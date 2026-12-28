@@ -53,6 +53,10 @@ final class MonitoringPlanTests: XCTestCase {
         XCTAssertEqual(plan(open: .battery), plan())
     }
 
+    func testStayingAwakeMeasuresNothing() {
+        XCTAssertEqual(plan(open: .stayAwake), plan())
+    }
+
     /// The breakdown's CPU row comes from the same pass as the app list.
     func testHardwareSharesTheProcessPass() {
         XCTAssertEqual(plan(open: .hardware).processes, Motion.appInterval)

@@ -15,12 +15,12 @@ final class PanelLayoutTests: XCTestCase {
 
     func testWhatIsNotChosenFollowsInTheUsualOrder() {
         XCTAssertEqual(PanelLayout.all([.awake, .fan]),
-                       [.awake, .fan, .apps, .history, .hardware, .temperatures, .battery])
+                       [.awake, .fan, .stayAwake, .apps, .history, .hardware, .temperatures, .battery])
     }
 
     func testAddingInAnyOrderEndsInTheUsualOne() {
         var chosen: [PanelSections] = []
-        for section in [PanelSections.awake, .fan, .apps, .battery, .history, .temperatures, .hardware] {
+        for section in [PanelSections.awake, .fan, .apps, .battery, .history, .stayAwake, .temperatures, .hardware] {
             chosen = PanelLayout.adding(section, to: chosen)
         }
         XCTAssertEqual(chosen, PanelLayout.canonical)
@@ -76,6 +76,7 @@ final class PanelLayoutTests: XCTestCase {
         XCTAssertEqual(measures(.power), [.apps, .hardware])
         XCTAssertEqual(measures(.history), .history)
         XCTAssertEqual(measures(.general), [])
+        XCTAssertEqual(measures(.stayAwake), .awake)
         XCTAssertEqual(measures(.menuBar), .awake)
     }
 }
