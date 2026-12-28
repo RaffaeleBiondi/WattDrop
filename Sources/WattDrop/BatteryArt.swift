@@ -32,6 +32,8 @@ struct BatteryCells: View {
                   faint: palette.base(tone).opacity(scheme == .dark ? 0.2 : 0.22),
                   dark: scheme == .dark ? .black.opacity(0.42) : .black.opacity(0.17),
                   crack: palette.base(.discharging).opacity(0.75))
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.9).delay(0.12), value: lit)
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.5), value: percent)
                 .padding(height * 0.085)
                 .background(palette.track.opacity(0.35), in: RoundedRectangle(cornerRadius: radius, style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: radius, style: .continuous)
@@ -42,11 +44,8 @@ struct BatteryCells: View {
                 .frame(width: height * 0.05, height: height * 0.34)
         }
         .frame(height: height)
-        .onAppear {
-            guard !reduceMotion else { return lit = 1 }
-            withAnimation(.easeOut(duration: 0.9).delay(0.12)) { lit = 1 }
-        }
-        .animation(reduceMotion ? nil : .easeOut(duration: 0.5), value: percent)
+        // Not `withAnimation`, which would carry the text around it along.
+        .onAppear { lit = 1 }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Battery capacity")
         .accessibilityValue("\(Self.healthy(health))% left, \(Self.count - Self.healthy(health))% worn out")
@@ -159,8 +158,11 @@ private struct DrawsIn: ViewModifier {
     func body(content: Content) -> some View {
         let shows = isIn || isRenderedOffscreen || reduceMotion
         content
-            .mask { Rectangle().padding(-20).scaleEffect(x: shows ? 1 : 0, anchor: .leading) }
-            .onAppear { withAnimation(.smooth(duration: 0.9).delay(0.1)) { isIn = true } }
+            .mask {
+                Rectangle().padding(-20).scaleEffect(x: shows ? 1 : 0, anchor: .leading)
+                    .animation(.smooth(duration: 0.9).delay(0.1), value: isIn)
+            }
+            .onAppear { isIn = true }
     }
 }
 
