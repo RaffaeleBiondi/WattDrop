@@ -144,7 +144,9 @@ turn sections on and drag them into order.
 - **Power History**: the chart, and the last stretch on battery.
 - **Hardware Power Breakdown**: CPU, GPU, the display where its sensor is known, and an
   honest remainder. What a Mac does not report is named, never shown as zero.
-- **Temperatures**, **Fan**, **Battery Health**.
+- **Temperatures**, **Fan**, **Battery Health**. The battery as a hundred cells: charged, empty or worn
+  out. The window adds its cycles over the years and a month of charges. macOS keeps no history of
+  cycles, so WattDrop records it from its first start, and marks what came before as an estimate.
 - **Keeping the Mac Awake**: which programs prevent sleep.
 
 All but Stay Awake start closed. Each opens from its own bar, stays the way you left it, and does no
@@ -304,7 +306,7 @@ says whether the hotkey registered.
 can and cannot tell you, what the app costs to run, and how the code is laid out.
 
 ```bash
-swift test                          # 657 tests, no hardware needed
+swift test                          # 672 tests, no hardware needed
 .build/release/WattDrop --probe     # the current reading, as text
 .build/release/WattDrop --ports     # what every port reads
 ```

@@ -388,7 +388,7 @@ on the 340 pt panel, and the colours are in
 [`Tone.swift`](Sources/WattDropKit/Tone.swift) with a test for text contrast.
 
 ```bash
-swift test                                  # 657 tests, no hardware needed
+swift test                                  # 672 tests, no hardware needed
 ./build.sh                                  # bundle without installing
 
 .build/release/WattDrop --probe            # current reading, balance check, runtime
@@ -548,6 +548,7 @@ Sources/WattDropKit/     no UI, fully tested
   HistoryStore.swift      the same, on disk
   HistoryCurve.swift      the chart's lines
   BatterySession.swift    the last stretch without a cable
+  BatteryDiary.swift      each day's use, the charges and the cycles, and macOS's log
   ChargeEstimate.swift    time to 80% and to full
   EnergyCounters.swift    IOReport's energy counters
   EnergyMeter.swift       watts from them, and which to believe
@@ -607,6 +608,9 @@ Sources/WattDrop/        the app
   OverviewPage.swift, BatteryPage.swift, PowerPage.swift, HistoryPageView.swift,
   MenuBarPage.swift, GeneralPage.swift    a page each
   FanView.swift           the fan's page, and its row in the panel
+  FanArt.swift            the fans that turn, and their gauge
+  BatteryHealth.swift     the Health tab of the battery's page
+  BatteryArt.swift        the cells, and the charts of cycles and charges
   FanCurveEditor.swift    the curve, drawn by hand
   StayAwakeModel.swift    follows the Mac and holds the request
   LidWatcher.swift        hears the lid close
