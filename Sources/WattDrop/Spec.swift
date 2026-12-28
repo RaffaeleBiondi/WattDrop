@@ -128,12 +128,6 @@ struct Palette {
     func midway(_ a: Tone, _ b: Tone, fade: CGFloat) -> Color {
         Color(a.surface(theme).mixed(with: b.surface(theme), by: min(1, 0.5 / Double(fade))))
     }
-    /// The same place without a figure on it, where the ribbon may be stronger.
-    func stream(_ a: Tone, _ b: Tone, fade: CGFloat) -> Color {
-        let by = min(1, 0.5 / Double(fade))
-        return Color(a.surface(theme).mixed(with: b.surface(theme), by: by)
-            .mixed(with: a.base.mixed(with: b.base, by: by), by: theme == .dark ? 0.26 : 0.24))
-    }
     /// Figures on that surface.
     func text(_ tone: Tone) -> Color { Color(tone.text(theme)) }
 

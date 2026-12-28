@@ -12,11 +12,6 @@ struct SankeyView: View {
     let s: Scale
 
     @Environment(\.colorScheme) private var scheme
-    @Environment(\.showsCurrent) private var showsCurrent
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    /// The card under the pointer, whose ribbons stand out.
-    @State private var hovered: FlowNodeID?
-    @State private var clicks: [FlowNodeID: Int] = [:]
     private var palette: Palette { Palette(scheme) }
     private var joint: CardJoint {
         CardJoint(cornerRadius: s(Ref.nodeRadius), filletRadius: s(Ref.filletRadius))
@@ -32,15 +27,14 @@ struct SankeyView: View {
             ForEach(layout.links) { link in
                 ribbon(link)
                     .frame(width: w, height: h)
-                    .opacity(isAside(link) ? 0.4 : 1)
-                    .runsOut(from: link.xRange.lowerBound - s(Ref.ribbonTuck), to: link.xRange.upperBound + s(Ref.ribbonTuck))
+                    .runsOut(from: link.xRange.lowerBound - s(Ref.ribbonTuck),
+                             to: link.xRange.upperBound + s(Ref.ribbonTuck))
                     .transition(.opacity)
             }
             // The battery's card fades out on one side and in on the other when
             // it turns around; sliding across would drag it over the ribbons.
             ForEach(layout.nodes, id: \.place) { node in
                 card(node)
-                    .scaleEffect(hovered == node.id && !reduceMotion ? 1.035 : 1)
                     .arrives(node.isSource ? 1 : 3.5, from: 0.7, rising: 0)
                     .position(x: node.frame.midX, y: node.frame.midY)
                     .transition(.opacity)
@@ -50,14 +44,8 @@ struct SankeyView: View {
             }
         }
         .frame(width: w, height: h)
-        .animation(reduceMotion ? nil : Bounce.hover, value: hovered)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Power flow")
-    }
-
-    private func isAside(_ link: SankeyLink) -> Bool {
-        guard let hovered else { return false }
-        return link.from != hovered && link.to != hovered
     }
 
     // MARK: - ribbons
@@ -67,16 +55,10 @@ struct SankeyView: View {
         let (from, to) = (tone(link.from, isSource: true), tone(link.to, isSource: false))
         return ZStack(alignment: .topLeading) {
             shape.fill(LinearGradient(
-                // As pale as the cards where it meets them, so that no edge shows.
-                colors: [palette.surface(from), palette.stream(from, to, fade: fade(link)), palette.surface(to)],
+                colors: [palette.surface(from), palette.surface(to)],
                 startPoint: UnitPoint(x: shape.x0 / s(Ref.contentWidth), y: 0),
                 endPoint: UnitPoint(
                     x: (shape.x0 + (shape.x1 - shape.x0) * fade(link)) / s(Ref.contentWidth), y: 0)))
-            if showsCurrent, !reduceMotion {
-                Current(color: NSColor(palette.base(to)), watts: link.power, spacing: s(Ref.contentWidth) * 0.2)
-                    .clipShape(shape)
-                    .allowsHitTesting(false)
-            }
             if link.endY.upperBound - link.endY.lowerBound >= s(Ref.chevronRoom) {
                 let x = shape.x1 - s(Ref.chevronInset)
                 Chevron()
@@ -131,10 +113,6 @@ struct SankeyView: View {
         }
         .frame(width: node.frame.width, height: node.frame.height)
         .contentShape(Rectangle())
-        .onHover { isInside in
-            if isInside { hovered = node.id } else if hovered == node.id { hovered = nil }
-        }
-        .onTapGesture { clicks[node.id, default: 0] += 1 }
         .help(tooltip(node))
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(spoken(node))
@@ -148,7 +126,6 @@ struct SankeyView: View {
                     Image(systemName: device(id)?.kind.symbol ?? DeviceKind.other.symbol)
                         .font(.system(size: s(Ref.deviceIcon)))
                         .foregroundStyle(palette.base(tone))
-                        .symbolEffect(.bounce, value: clicks[node.id, default: 0])
                     Text(name(node.id))
                         .font(.system(size: s(Ref.nodeCaption), weight: .medium))
                         .foregroundStyle(palette.text(tone))
@@ -159,7 +136,6 @@ struct SankeyView: View {
                 Image(systemName: symbol(node.id))
                     .font(.system(size: s(Ref.nodeIcon)))
                     .foregroundStyle(palette.base(tone))
-                    .symbolEffect(.bounce, value: clicks[node.id, default: 0])
                     .frame(height: s(Ref.nodeIcon))
             }
 

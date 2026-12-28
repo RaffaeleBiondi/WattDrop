@@ -499,6 +499,12 @@ one core on the same machine, single runs of a few seconds:
 | "Draw by app" open | 8.6% | **4.7–5.7%** |
 | every section open | | 8.8% |
 
+What is not drawn to scale may bounce, and does (`Liveliness.swift`): the panel
+arrives piece by piece each time it opens, a section springs open, headings and
+buttons give way when pressed. Ribbons run out from the left once and then keep to
+`Motion.flow`. With Reduce Motion on none of it moves. A section's contents only
+appear once the rows below have made way, or the two would be seen through each other.
+
 Note that pixel capture cannot verify any of this: `cacheDisplay` renders the
 model layer, not the presentation layer, so a screenshot taken mid-animation
 shows the final state. Recording `animatableData` is the way to see it.

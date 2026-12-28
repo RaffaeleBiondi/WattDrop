@@ -1,4 +1,3 @@
-import AppKit
 import SwiftUI
 
 /// The bounce of things that are touched, opened or arrive. Never of anything
@@ -29,18 +28,11 @@ enum Stage: Equatable {
 }
 
 private struct StageKey: EnvironmentKey { static let defaultValue = Stage.still }
-private struct FlowsKey: EnvironmentKey { static let defaultValue = false }
 
 extension EnvironmentValues {
     var stage: Stage {
         get { self[StageKey.self] }
         set { self[StageKey.self] = newValue }
-    }
-    /// Whether the current runs along the ribbons. Only where someone can see it,
-    /// and never in a picture, which cannot draw it.
-    var showsCurrent: Bool {
-        get { self[FlowsKey.self] }
-        set { self[FlowsKey.self] = newValue }
     }
 }
 
@@ -120,119 +112,5 @@ struct SpringyButtonStyle: ButtonStyle {
             .scaleEffect(configuration.isPressed && !reduceMotion ? depth : 1)
             .opacity(configuration.isPressed ? 0.85 : 1)
             .animation(Bounce.press, value: configuration.isPressed)
-    }
-}
-
-// MARK: - current
-
-/// Pulses of light that run to the right, faster the more power there is. The
-/// ribbon cuts them to its shape.
-///
-/// Core Animation moves them: SwiftUI would draw the whole panel anew for every
-/// frame.
-struct Current: NSViewRepresentable {
-    let color: NSColor
-    let watts: Double
-    /// From one pulse to the next.
-    let spacing: CGFloat
-
-    func makeNSView(context: Context) -> CurrentView { CurrentView() }
-    func updateNSView(_ view: CurrentView, context: Context) {
-        view.show(color, speed: Self.speed(watts), spacing: spacing)
-    }
-
-    /// In spacings per second. In steps, so that noise does not change it.
-    static func speed(_ watts: Double) -> Double {
-        let step = (min(100, max(0, watts)) / 5).rounded() * 5
-        return 0.38 + 0.9 * (step / 100).squareRoot()
-    }
-}
-
-final class CurrentView: NSView {
-    private let pulses = CAGradientLayer()
-    private var color = NSColor.clear
-    private var speed = 0.0
-    private var spacing: CGFloat = 1
-    private var observer: NSObjectProtocol?
-
-    override init(frame: NSRect) {
-        super.init(frame: frame)
-        wantsLayer = true
-        layer?.masksToBounds = true
-        layer?.addSublayer(pulses)
-        pulses.anchorPoint = .zero
-        pulses.startPoint = CGPoint(x: 0, y: 0.5)
-        pulses.endPoint = CGPoint(x: 1, y: 0.5)
-        observer = NotificationCenter.default.addObserver(
-            forName: .NSProcessInfoPowerStateDidChange, object: nil, queue: .main
-        ) { [weak self] _ in MainActor.assumeIsolated { self?.run() } }
-    }
-
-    required init?(coder: NSCoder) { fatalError("not from a nib") }
-
-    deinit { if let observer { NotificationCenter.default.removeObserver(observer) } }
-
-    override func hitTest(_ point: NSPoint) -> NSView? { nil }
-
-    func show(_ color: NSColor, speed: Double, spacing: CGFloat) {
-        if color != self.color || spacing != self.spacing {
-            self.color = color
-            self.spacing = spacing
-            draw()
-        }
-        guard speed != self.speed else { return }
-        self.speed = speed
-        // From where the pulses are now, or they would jump.
-        let now = CACurrentMediaTime()
-        let local = pulses.convertTime(now, from: nil)
-        pulses.speed = Float(speed)
-        pulses.timeOffset = local
-        pulses.beginTime = pulses.superlayer?.convertTime(now, from: nil) ?? now
-        run()
-    }
-
-    override func layout() {
-        super.layout()
-        if pulses.bounds.height != bounds.height || pulses.bounds.width < bounds.width + spacing { draw() }
-    }
-
-    /// Layers forget their animations when they leave a window.
-    override func viewDidMoveToWindow() {
-        super.viewDidMoveToWindow()
-        run()
-    }
-
-    /// One spacing wider than the view, so that moving by one ends where it began.
-    private func draw() {
-        guard bounds.width > 0, spacing > 0 else { return }
-        let count = Int((bounds.width / spacing).rounded(.up)) + 1
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        pulses.bounds = CGRect(x: 0, y: 0, width: CGFloat(count) * spacing, height: bounds.height)
-        pulses.position = CGPoint(x: -spacing, y: 0)
-        // A long tail and a short front, which tells the direction.
-        let pulse: [(Double, CGFloat)] = [(0, 0), (0.45, 0.12), (0.78, 0.5), (0.86, 0.5), (0.97, 0)]
-        pulses.colors = Array(repeating: pulse.map { color.withAlphaComponent($0.1).cgColor }, count: count).reduce([], +)
-        var places: [NSNumber] = []
-        for index in 0..<count { places += pulse.map { NSNumber(value: (Double(index) + $0.0) / Double(count)) } }
-        pulses.locations = places
-        CATransaction.commit()
-        pulses.removeAnimation(forKey: "run")
-        run()
-    }
-
-    private func run() {
-        // An app that counts watts does not spend them on looks when they are short.
-        let runs = window != nil && !ProcessInfo.processInfo.isLowPowerModeEnabled
-        pulses.isHidden = !runs
-        guard runs, bounds.width > 0 else { return pulses.removeAnimation(forKey: "run") }
-        guard pulses.animation(forKey: "run") == nil else { return }
-        let move = CABasicAnimation(keyPath: "transform.translation.x")
-        move.fromValue = 0
-        move.toValue = spacing
-        move.duration = 1       // the layer's own speed does the rest
-        move.repeatCount = .infinity
-        move.preferredFrameRateRange = CAFrameRateRange(minimum: 24, maximum: 30, preferred: 30)
-        pulses.add(move, forKey: "run")
     }
 }

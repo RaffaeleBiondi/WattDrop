@@ -53,7 +53,6 @@ struct PanelRoot: View {
         // default, which would jolt the whole panel; hold it by the top.
         .frame(minHeight: 0, maxHeight: .infinity, alignment: .top)
         .environment(\.stage, stage)
-        .environment(\.showsCurrent, stayAwake.isPanelOpen)
         .onChange(of: stayAwake.isPanelOpen, initial: true) { _, isOpen in
             stage = isOpen ? .open(Date()) : .closed
         }
