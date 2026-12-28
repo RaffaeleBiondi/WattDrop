@@ -94,6 +94,7 @@ public struct BatteryDiary: Codable, Equatable, Sendable {
     static let smallestCharge = 3.0
     /// After a longer pause nobody knows which day the change belongs to.
     static let longestPause: TimeInterval = 86_400
+    static let shortBreak: TimeInterval = 900
 
     public init() {}
 
@@ -152,6 +153,13 @@ public struct BatteryDiary: Codable, Equatable, Sendable {
     }
 
     private mutating func append(_ charge: Charge) {
+        // A cable pulled out for a moment does not make two of one.
+        if let last = charges.last, charge.start.timeIntervalSince(last.end) < Self.shortBreak,
+           abs(charge.from - last.to) < Self.smallestCharge, last.to < 99.5 {
+            charges[charges.count - 1].end = charge.end
+            charges[charges.count - 1].to = max(last.to, charge.to)
+            return
+        }
         charges.append(charge)
         if charges.count > Self.maximumCharges { charges.removeFirst(charges.count - Self.maximumCharges) }
     }
@@ -256,20 +264,29 @@ public struct CycleTrend: Equatable, Sendable {
 /// once, so that the charts do not start out empty.
 public enum PowerLog {
     /// `2026-12-23 11:02:14 +0100 DarkWake ... Using BATT (Charge:18%)`
-    public static func readings(in text: some StringProtocol) -> [BatteryDiary.Reading] {
+    ///
+    /// The log runs to many megabytes, so this looks for the few lines that
+    /// matter in the bytes and makes text of those alone.
+    public static func readings(in log: Data) -> [BatteryDiary.Reading] {
         let format = DateFormatter()
         format.locale = Locale(identifier: "en_US_POSIX")
         format.dateFormat = "yyyy-MM-dd HH:mm:ss Z"
-        var readings: [BatteryDiary.Reading] = []
-        for line in text.split(separator: "\n") {
-            guard let mark = line.range(of: "(Charge:"),
-                  let using = line.range(of: "Using ", options: .backwards, range: line.startIndex..<mark.lowerBound),
-                  let percent = Double(line[mark.upperBound...].drop { $0 == " " }.prefix { $0.isNumber }),
-                  (0...100).contains(percent) else { continue }
-            let isPluggedIn = line[using.upperBound...].hasPrefix("AC")
+        let mark = Data("(Charge:".utf8), newline = UInt8(ascii: "\n")
+        var readings: [BatteryDiary.Reading] = [], from = log.startIndex
+        while let found = log.range(of: mark, in: from..<log.endIndex) {
+            let start = log[from..<found.lowerBound].lastIndex(of: newline).map { $0 + 1 } ?? from
+            let end = log[found.upperBound...].firstIndex(of: newline) ?? log.endIndex
+            from = end
+            let level = String(decoding: log[found.upperBound..<end].prefix(8), as: UTF8.self).drop { $0 == " " }
+            let digits = level.prefix { $0.isNumber }, after = level.dropFirst(digits.count).first
+            // A long line is cut short, and 59 then reads as 5.
+            guard after == "%" || after == ")", let percent = Double(digits), (0...100).contains(percent) else { continue }
+            let before = String(decoding: log[start..<found.lowerBound], as: UTF8.self)
+            guard let using = before.range(of: "Using ", options: .backwards) else { continue }
+            let isPluggedIn = before[using.upperBound...].hasPrefix("AC")
             // Thousands of lines say the same as the one before.
             if let last = readings.last, last.percent == percent, last.isPluggedIn == isPluggedIn { continue }
-            guard let date = format.date(from: String(line.prefix(25))) else { continue }
+            guard let date = format.date(from: String(before.prefix(25))) else { continue }
             readings.append(.init(date: date, percent: percent, isPluggedIn: isPluggedIn))
         }
         return readings
@@ -285,7 +302,7 @@ public enum PowerLog {
         guard (try? process.run()) != nil else { return [] }
         let data = (try? output.fileHandleForReading.readToEnd()) ?? Data()
         process.waitUntilExit()
-        return readings(in: String(decoding: data, as: UTF8.self))
+        return readings(in: data)
     }
 }
 

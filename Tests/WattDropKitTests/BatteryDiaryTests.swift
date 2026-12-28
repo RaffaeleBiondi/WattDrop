@@ -45,6 +45,13 @@ final class BatteryDiaryTests: XCTestCase {
         XCTAssertTrue(diary.charges.isEmpty)
     }
 
+    func testACablePulledOutForAMomentDoesNotSplitACharge() {
+        let diary = diary([at(8, 30, plugged: true), at(9, 50, plugged: true), at(9.05, 50), at(9.1, 51, plugged: true),
+                           at(10, 90, plugged: true)])
+        XCTAssertEqual(diary.charges.map(\.from), [30])
+        XCTAssertEqual(diary.charges.map(\.to), [90])
+    }
+
     func testEachTripThroughARangeIsACharge() {
         let diary = diary([at(1, 70, plugged: true), at(2, 80, plugged: true), at(9, 70, plugged: true), at(10, 80, plugged: true)])
         XCTAssertEqual(diary.charges.map(\.from), [70, 70])
@@ -111,9 +118,10 @@ final class BatteryDiaryTests: XCTestCase {
         2026-12-22 00:03:00 +0100 Notification        \tDisplay is turned on
         2026-12-23 11:02:14 +0100 DarkWake            \tdue to wifibt SMC.OutboxNotEmpty/ Using BATT (Charge:18%) 5 secs
         2026-12-23 11:03:14 +0100 DarkWake            \tdue to wifibt SMC.OutboxNotEmpty/ Using BATT (Charge:18%) 5 secs
+        2026-12-24 14:34:36 +0100 Assertions          \tSummary- [System: PrevIdle DeclUser kDisp] Using Batt(Charge: 5
         2026-12-28 08:32:21 +0100 Assertions          \tSummary- [System: PrevIdle] Using AC(Charge: 37)
         """
-        let readings = PowerLog.readings(in: log)
+        let readings = PowerLog.readings(in: Data(log.utf8))
         XCTAssertEqual(readings.map(\.percent), [1, 18, 37])
         XCTAssertEqual(readings.map(\.isPluggedIn), [false, false, true])
         XCTAssertEqual(readings[2].date, Date(timeIntervalSince1970: 1_798_443_141))
