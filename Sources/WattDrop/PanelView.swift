@@ -80,7 +80,7 @@ struct PanelView: View {
         // Rounded once and shared, so the pill and the diagram agree.
         let flows = DisplayFlows(snapshot)
         return VStack(spacing: 0) {
-            pill(flows.battery)
+            pill(flows.battery).arrives(0)
 
             SankeyView(flows: flows, devices: snapshot.devices,
                        adapterRating: snapshot.adapterRating, percent: snapshot.percent, s: s)
@@ -115,16 +115,19 @@ struct PanelView: View {
         VStack(alignment: .leading, spacing: s(Ref.barGap)) {
             RuntimeCard(text: runtimeText, isPluggedIn: snapshot.externalConnected,
                         charge: charge, s: s)
+                .arrives(4)
             let shown = PanelLayout.cleaned(sections)
             if !shown.isEmpty {
                 VStack(alignment: .leading, spacing: s(Ref.barGap)) {
-                    ForEach(shown, id: \.self) { id in
+                    ForEach(Array(shown.enumerated()), id: \.element) { index, id in
                         section(id.title, id, note: id == .stayAwake ? stayAwakeNote : nil) { contents(of: id) }
+                            .arrives(5 + Double(index))
                     }
                 }
                 .padding(.top, s(Ref.sectionGap - Ref.barGap))
             }
             OpenWindowRow(s: s, action: onOpenWindow)
+                .arrives(5 + Double(shown.count))
         }
     }
 
@@ -246,7 +249,7 @@ private struct OpenWindowRow: View {
             .background(isHovered ? palette.surface(.neutral) : .clear, in: shape)
             .contentShape(shape)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(SpringyButtonStyle(depth: 0.97))
         .onHover { isHovered = $0 }
         .help("Settings, and everything WattDrop can show")
     }

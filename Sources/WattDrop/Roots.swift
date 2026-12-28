@@ -31,6 +31,8 @@ struct PanelRoot: View {
 
     /// Set once the panel has been measured.
     @State private var height: CGFloat = 0
+    @State private var stage = Stage.closed
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// Where the handle is while it is being dragged, and until the helper has
     /// answered.
     @State private var dragged: ChargeSettings?
@@ -50,6 +52,11 @@ struct PanelRoot: View {
         // still has the old one. Content that does not fit is centred by
         // default, which would jolt the whole panel; hold it by the top.
         .frame(minHeight: 0, maxHeight: .infinity, alignment: .top)
+        .environment(\.stage, stage)
+        .environment(\.showsCurrent, stayAwake.isPanelOpen)
+        .onChange(of: stayAwake.isPanelOpen, initial: true) { _, isOpen in
+            stage = isOpen ? .open(Date()) : .closed
+        }
     }
 
     /// Where the handle stands: at the limit chosen here, or at macOS's own.
@@ -89,7 +96,11 @@ struct PanelRoot: View {
             awake: monitor.panelAwake,
             sections: PanelLayout.cleaned(settings.panelSections),
             open: settings.openSections,
-            onToggle: { settings.openSections.formSymmetricDifference($0) },
+            onToggle: { section in
+                withAnimation(reduceMotion ? nil : Bounce.section) {
+                    settings.openSections.formSymmetricDifference(section)
+                }
+            },
             history: monitor.panelHistory,
             hardware: monitor.panelHardware,
             hottest: monitor.panelHottest,

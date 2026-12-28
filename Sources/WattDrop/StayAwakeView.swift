@@ -146,7 +146,7 @@ private struct PresetChip: View {
                 .background(isOn ? palette.surface(.awake) : palette.bar(hovered: isHovered), in: shape)
                 .contentShape(shape)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(SpringyButtonStyle())
         .onHover { isHovered = $0 }
         .accessibilityAddTraits(isOn ? .isSelected : [])
     }
@@ -171,7 +171,7 @@ private struct StepButton: View {
                 .background(palette.bar(hovered: isHovered), in: Circle())
                 .contentShape(Circle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(SpringyButtonStyle())
         .buttonRepeatBehavior(.enabled)
         .onHover { isHovered = $0 }
         .help(name)
@@ -201,7 +201,7 @@ private struct StartButton: View {
                 .overlay(shape.strokeBorder(isOn ? palette.barEdge : .white.opacity(isHovered ? 0.35 : 0), lineWidth: 1))
                 .contentShape(shape)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(SpringyButtonStyle())
         .disabled(isDisabled)
         .opacity(isDisabled ? 0.5 : 1)
         .onHover { isHovered = $0 }
@@ -232,7 +232,7 @@ private struct OptionPill: View {
             .background(isOn ? palette.surface(.awake) : palette.bar(hovered: isHovered), in: shape)
             .contentShape(shape)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(SpringyButtonStyle())
         .onHover { isHovered = $0 }
         .accessibilityAddTraits(isOn ? .isSelected : [])
     }

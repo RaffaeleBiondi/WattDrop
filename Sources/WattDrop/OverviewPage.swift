@@ -81,6 +81,7 @@ private struct FlowSummary: View {
     let width: CGFloat
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.isRenderedOffscreen) private var isRenderedOffscreen
 
     var body: some View {
         let s = Scale(panelWidth: width / Ref.contentWidth * Ref.width)
@@ -93,6 +94,7 @@ private struct FlowSummary: View {
                     SankeyView(flows: flows, devices: data.snapshot.devices,
                                adapterRating: data.snapshot.adapterRating,
                                percent: data.snapshot.percent, s: s)
+                        .environment(\.showsCurrent, !isRenderedOffscreen)
                         .padding(.top, s(Ref.diagramGap))
                     RuntimeCard(text: data.runtimeText, isPluggedIn: data.snapshot.externalConnected,
                                 charge: data.charge, s: s)
@@ -156,7 +158,7 @@ private struct OverviewTile: View {
             .background(isHovered ? palette.bar(hovered: true) : palette.surface(.neutral), in: shape)
             .contentShape(shape)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(SpringyButtonStyle(depth: 0.97))
         .onHover { isHovered = $0 }
         .help("Open \(page)")
         .accessibilityElement(children: .ignore)
