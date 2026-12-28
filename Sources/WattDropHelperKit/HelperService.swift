@@ -21,7 +21,7 @@ public protocol PowerReporting: AnyObject {
 
 /// The helper's side of the connection.
 ///
-/// The fan, the charge and the measuring each have a serial queue. Only the fan
+/// The fan, the charge, the lid and the measuring each have a serial queue. Only the fan
 /// is in a hurry: macOS can take seconds to answer about its limit, and
 /// `powermetrics` to end, and the fan must not be left alone for that long. When
 /// nobody is asking for anything and the fan is Apple's, nothing here runs at all.
@@ -44,6 +44,7 @@ public final class HelperService: NSObject, NSXPCListenerDelegate {
     /// their order.
     private let doorQueue = DispatchQueue(label: HelperContract.label + ".door", qos: .userInitiated)
     private let chargeQueue = DispatchQueue(label: HelperContract.label + ".charge", qos: .userInitiated)
+    private let lidQueue = DispatchQueue(label: HelperContract.label + ".lid", qos: .userInitiated)
     private let powerQueue = DispatchQueue(label: HelperContract.label + ".measuring", qos: .userInitiated)
     /// Nil until the SMC has said which fans there are. One of them may still be
     /// held from before, so this is asked again until it is known.
@@ -52,6 +53,8 @@ public final class HelperService: NSObject, NSXPCListenerDelegate {
     private var search: DispatchSourceTimer?
     private let charge: ChargeControlling
     private let power: PowerReporting
+    private let lid: LidController
+    private let lidLease: TimeInterval
     private let admits: (uid_t) -> Bool
     private let lastResort: () -> Void
     private let hung: () -> Void
@@ -61,6 +64,9 @@ public final class HelperService: NSObject, NSXPCListenerDelegate {
     private var ticking: DispatchSourceTimer?
     private var watchdog: Watchdog?
     private var powerStop: DispatchWorkItem?
+    /// Lets the Mac sleep again unless the app asks anew before.
+    private var lidEnd: DispatchWorkItem?
+    private var isLidClosedToRequests = false
     private var sleep: SleepWatcher?
     private var needsSleepNotice = false
     private let lock = NSLock()
@@ -75,12 +81,13 @@ public final class HelperService: NSObject, NSXPCListenerDelegate {
     /// `findFan` returns nil while the SMC does not answer, which is not the same
     /// as a Mac without a fan.
     public convenience init(queue: DispatchQueue, findFan: @escaping () -> FanController?, charge: ChargeControlling,
-                            power: PowerReporting, lastResort: @escaping () -> Void) {
-        self.init(queue: queue, findFan: findFan, charge: charge, power: power, lastResort: lastResort,
+                            power: PowerReporting, lid: LidController, lastResort: @escaping () -> Void) {
+        self.init(queue: queue, findFan: findFan, charge: charge, power: power, lid: lid, lastResort: lastResort,
                   admits: ClientCheck.admits, hung: { _exit(EX_TEMPFAIL) })
     }
 
     init(queue: DispatchQueue, findFan: @escaping () -> FanController?, charge: ChargeControlling, power: PowerReporting,
+         lid: LidController, lidLease: TimeInterval = HelperContract.lidLease,
          lastResort: @escaping () -> Void = {}, admits: @escaping (uid_t) -> Bool, hung: @escaping () -> Void,
          tickEvery: TimeInterval = FanController.interval,
          longestSilence: TimeInterval = HelperService.longestSilence) {
@@ -88,6 +95,8 @@ public final class HelperService: NSObject, NSXPCListenerDelegate {
         self.findFan = findFan
         self.charge = charge
         self.power = power
+        self.lid = lid
+        self.lidLease = lidLease
         self.admits = admits
         self.lastResort = lastResort
         self.hung = hung
@@ -99,6 +108,7 @@ public final class HelperService: NSObject, NSXPCListenerDelegate {
     /// starts to listen.
     public func run(on listener: NSXPCListener) {
         queue.sync { look() }
+        lidQueue.async { [self] in _ = releaseLid() }
         listener.delegate = self
         listener.resume()
     }
@@ -140,7 +150,8 @@ public final class HelperService: NSObject, NSXPCListenerDelegate {
     }
 
     /// For a signal to end. The charge limit stays: it is meant to outlive this
-    /// process, and `willEnd` sees to it that it is the one that was chosen. False if the fan could not be confirmed back in time.
+    /// process, and `willEnd` sees to it that it is the one that was chosen. False if
+    /// the fan could not be confirmed back in time, or sleep turned on again.
     public func shutDown(within patience: TimeInterval = 3) -> Bool {
         let done = DispatchSemaphore(value: 0), stopped = DispatchSemaphore(value: 0)
         let settled = DispatchSemaphore(value: 0)
@@ -151,6 +162,13 @@ public final class HelperService: NSObject, NSXPCListenerDelegate {
         powerQueue.async { [self] in
             power.stop()
             stopped.signal()
+        }
+        let lidDone = DispatchSemaphore(value: 0)
+        var lidReleased = false
+        lidQueue.async { [self] in
+            isLidClosedToRequests = true
+            lidReleased = releaseLid()
+            lidDone.signal()
         }
         var returned = false
         queue.async { [self] in
@@ -170,7 +188,7 @@ public final class HelperService: NSObject, NSXPCListenerDelegate {
         // launchd ends whatever is left of `powermetrics` along with the helper.
         _ = stopped.wait(timeout: .now() + 0.5)
         _ = settled.wait(timeout: .now() + patience)
-        return isReturned
+        return lidDone.wait(timeout: .now() + patience) == .success && lidReleased && isReturned
     }
 
     /// Whatever kept the usual way from working may keep this one too, so it is
@@ -245,6 +263,24 @@ public final class HelperService: NSObject, NSXPCListenerDelegate {
         power.stop()
     }
 
+    // MARK: - the lid
+
+    private func releaseLid() -> Bool {
+        lidEnd?.cancel()
+        lidEnd = nil
+        let isReleased = lid.release()
+        // A Mac that cannot sleep is not to be left like that.
+        if !isReleased { releaseLidLater() }
+        return isReleased
+    }
+
+    private func releaseLidLater() {
+        lidEnd?.cancel()
+        let end = DispatchWorkItem { [weak self] in _ = self?.releaseLid() }
+        lidEnd = end
+        lidQueue.asyncAfter(deadline: .now() + lidLease, execute: end)
+    }
+
     // MARK: - answering
 
     public func listener(_ listener: NSXPCListener, shouldAcceptNewConnection connection: NSXPCConnection) -> Bool {
@@ -285,13 +321,14 @@ public final class HelperService: NSObject, NSXPCListenerDelegate {
         }
     }
 
-    fileprivate enum Part { case fan, charge, power }
+    fileprivate enum Part { case fan, charge, power, lid }
 
     private func queue(for part: Part) -> DispatchQueue {
         switch part {
         case .fan: return queue
         case .charge: return chargeQueue
         case .power: return powerQueue
+        case .lid: return lidQueue
         }
     }
 
@@ -323,6 +360,17 @@ public final class HelperService: NSObject, NSXPCListenerDelegate {
     fileprivate func chargeToFullOnce(_ on: Bool) throws -> ChargeStatus { try charge.chargeToFullOnce(on) }
     fileprivate func chargeStatus() -> ChargeStatus { charge.status() }
 
+    fileprivate func setLid(_ staysAwake: Bool) throws -> LidStatus {
+        guard staysAwake else {
+            guard releaseLid() else { throw LidError.refused }
+            return LidStatus(isHeld: false)
+        }
+        guard !isLidClosedToRequests else { throw LidError.ending }
+        // Before the attempt, so that one that fails halfway is undone as well.
+        releaseLidLater()
+        return try lid.hold()
+    }
+
     fileprivate func powerReport() throws -> PowerReport {
         powerStop?.cancel()
         let stop = DispatchWorkItem { [weak self] in self?.stopPower() }
@@ -345,7 +393,10 @@ public final class HelperService: NSObject, NSXPCListenerDelegate {
                 // Not short-circuited: one failing is no reason to skip the other.
                 chargeQueue.async { [self] in
                     let limitRestored = charge.restoreOriginal()
-                    reply(fanReturned && limitRestored)
+                    lidQueue.async { [self] in
+                        let lidReleased = releaseLid()
+                        reply(fanReturned && limitRestored && lidReleased)
+                    }
                 }
             }
         }
@@ -399,6 +450,10 @@ private final class Session: NSObject, WattDropHelperXPC {
 
     func powerReport(reply: @escaping (Data?, String?) -> Void) {
         service.answer(user, on: .power, reply) { try $0.powerReport() }
+    }
+
+    func setLid(_ staysAwake: Bool, reply: @escaping (Data?, String?) -> Void) {
+        service.answer(user, on: .lid, reply) { try $0.setLid(staysAwake) }
     }
 
     func prepareForRemoval(reply: @escaping (Bool) -> Void) {

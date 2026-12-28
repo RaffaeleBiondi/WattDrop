@@ -150,6 +150,8 @@ final class HelperInstallationTests: XCTestCase {
         XCTAssertEqual(try sh(["-n", "-c", install]), 0)
         XCTAssertEqual(try sh(["-n", "-c", system.uninstallScript()]), 0)
         XCTAssertFalse(system.uninstallScript().contains("*"))
+        XCTAssertTrue(system.uninstallScript().contains(
+            "if [ -e '/Library/Application Support/WattDrop/lid' ]; then pmset -a disablesleep 0"))
     }
 
     func testThePlist() throws {

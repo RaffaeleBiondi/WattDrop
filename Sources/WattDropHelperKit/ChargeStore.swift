@@ -54,7 +54,7 @@ public final class ChargeStore: ChargeStoring {
     public init(folder: String = ChargeStore.folder) { self.folder = folder }
 
     public func load() throws -> ChargeRecord? {
-        guard let directory = openFolder(creating: false) else {
+        guard let directory = Self.openFolder(folder, creating: false) else {
             if access(folder, F_OK) != 0, errno == ENOENT { return nil }
             throw ChargeError.noRecord
         }
@@ -80,7 +80,7 @@ public final class ChargeStore: ChargeStoring {
     /// the two, whole.
     public func save(_ record: ChargeRecord) throws {
         guard let data = try? JSONEncoder().encode(record),
-              let directory = openFolder(creating: true) else { throw ChargeError.noRecord }
+              let directory = Self.openFolder(folder, creating: true) else { throw ChargeError.noRecord }
         defer { close(directory) }
         unlinkat(directory, Self.temporary, 0)          // left behind by a crash
         let file = openat(directory, Self.temporary, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
@@ -97,14 +97,14 @@ public final class ChargeStore: ChargeStoring {
     }
 
     public func remove() -> Bool {
-        guard let directory = openFolder(creating: false) else { return access(folder, F_OK) != 0 }
+        guard let directory = Self.openFolder(folder, creating: false) else { return access(folder, F_OK) != 0 }
         defer { close(directory) }
         return unlinkat(directory, Self.name, 0) == 0 || errno == ENOENT
     }
 
     /// Nil unless it is a real folder that belongs to this user, which is root
     /// everywhere but in the tests.
-    private func openFolder(creating: Bool) -> Int32? {
+    static func openFolder(_ folder: String, creating: Bool) -> Int32? {
         if creating { mkdir(folder, 0o700) }
         let directory = open(folder, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
         guard directory >= 0 else { return nil }

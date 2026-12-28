@@ -196,6 +196,7 @@ enum WindowPreview {
         func chargeToFullOnce(_ on: Bool) async throws -> ChargeStatus { try answer(charge) }
         func chargeStatus() async throws -> ChargeStatus { try answer(charge) }
         func powerReport() async throws -> PowerReport { try answer(PowerReport(thermalPressure: .nominal)) }
+        func setLid(_ staysAwake: Bool) async throws -> LidStatus { try answer(LidStatus(isHeld: staysAwake)) }
         func install() async throws { throw Absent() }
         func uninstall() async throws { throw Absent() }
     }

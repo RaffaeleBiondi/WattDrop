@@ -31,11 +31,45 @@ final class HelperModelTests: XCTestCase {
         func chargeToFullOnce(_ on: Bool) async throws -> ChargeStatus { status }
         func chargeStatus() async throws -> ChargeStatus { status }
         func powerReport() async throws -> PowerReport { PowerReport() }
+        var lidAsked: [Bool] = []
+        var lidError: Error?
+        func setLid(_ staysAwake: Bool) async throws -> LidStatus {
+            lidAsked.append(staysAwake)
+            if let lidError { throw lidError }
+            return LidStatus(isHeld: staysAwake)
+        }
         func install() async throws {
             if let installs { return try installs() }
             await withCheckedContinuation { typing = $0 }
         }
         func uninstall() async throws { throw HelperInstaller.Failure.removalCancelled }
+    }
+
+    func testTheLidIsAskedForAndForgotten() async {
+        fake.answers = HelperContract.version
+        await model.check()
+        let held = await model.setLid(true)
+        XCTAssertTrue(held && model.isLidHeld && model.asksForLid)
+        let released = await model.setLid(false)
+        XCTAssertTrue(released)
+        XCTAssertFalse(model.isLidHeld || model.asksForLid)
+        XCTAssertEqual(fake.lidAsked, [true, false])
+    }
+
+    func testARefusedLidIsSaid() async {
+        fake.answers = HelperContract.version
+        await model.check()
+        fake.lidError = HelperLink.Failure.refused("No.")
+        let held = await model.setLid(true)
+        XCTAssertFalse(held || model.isLidHeld)
+        XCTAssertEqual(model.lidProblem, "No.")
+    }
+
+    func testWithoutAHelperTheLidIsNotAskedFor() async {
+        await model.check()
+        let held = await model.setLid(true)
+        XCTAssertFalse(held || model.asksForLid)
+        XCTAssertEqual(fake.lidAsked, [])
     }
 
     private let noFan = HelperLink.Failure.refused(HelperContract.noFan)

@@ -104,6 +104,7 @@ private final class StillHelper: HelperConnection {
     func chargeToFullOnce(_ on: Bool) async throws -> ChargeStatus { throw Absent() }
     func chargeStatus() async throws -> ChargeStatus { throw Absent() }
     func powerReport() async throws -> PowerReport { throw Absent() }
+    func setLid(_ staysAwake: Bool) async throws -> LidStatus { throw Absent() }
     func install() async throws { throw Absent() }
     func uninstall() async throws { throw Absent() }
 }

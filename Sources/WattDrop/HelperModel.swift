@@ -15,6 +15,7 @@ protocol HelperConnection: AnyObject {
     func chargeToFullOnce(_ on: Bool) async throws -> ChargeStatus
     func chargeStatus() async throws -> ChargeStatus
     func powerReport() async throws -> PowerReport
+    func setLid(_ staysAwake: Bool) async throws -> LidStatus
     /// Both ask for the administrator's password.
     func install() async throws
     func uninstall() async throws
@@ -30,7 +31,7 @@ final class HelperModel: ObservableObject {
     }
 
     /// What a problem is about, so that a success only clears its own.
-    private enum Errand: CaseIterable { case helper, fan, charge, power }
+    private enum Errand: CaseIterable { case helper, fan, charge, lid, power }
 
     @Published private(set) var state = State.unknown
     @Published private(set) var fan: FanStatus?
@@ -44,6 +45,8 @@ final class HelperModel: ObservableObject {
             ?? Errand.allCases.lazy.compactMap { self.polled[$0] }.first
     }
 
+    var lidProblem: String? { polled[.lid] }
+
     var isReady: Bool { state == .ready }
     /// Whether the app is keeping the fan from Apple.
     var holdsFan: Bool { held != nil }
@@ -52,6 +55,11 @@ final class HelperModel: ObservableObject {
     /// Kept so that it can be renewed. Nil while the fan is Apple's.
     private var held: FanCommand?
     private var renewal: Timer?
+    /// Whether closing the lid leaves the Mac awake, as the helper said last.
+    @Published private(set) var isLidHeld = false
+    /// Whether that has been asked for, and has to be renewed.
+    private(set) var asksForLid = false
+    private var lidRenewal: Timer?
     private var again: Task<Void, Never>?
     private let retry: Duration
 
@@ -99,6 +107,7 @@ final class HelperModel: ObservableObject {
         }
         guard isReady else {
             release()
+            forgetLid()
             fan = nil
             charge = nil
             power = nil
@@ -134,6 +143,7 @@ final class HelperModel: ObservableObject {
         guard state != .working else { return }
         let before = charge
         release()
+        forgetLid()
         state = .working
         asked = [:]
         do { try await connection.uninstall() } catch { asked[.helper] = error.localizedDescription }
@@ -193,6 +203,57 @@ final class HelperModel: ObservableObject {
             guard held == command else { return }
             polled[.fan] = error.localizedDescription
         }
+    }
+
+    // MARK: lid
+
+    /// Whether it is as asked now. While it is on, it is asked for again and
+    /// again: an app that is gone must not leave a Mac that cannot sleep.
+    @discardableResult
+    func setLid(_ staysAwake: Bool) async -> Bool {
+        guard isReady else { return false }
+        asksForLid = staysAwake
+        if staysAwake {
+            if lidRenewal == nil {
+                let timer = Timer(timeInterval: HelperContract.lidRenewal, repeats: true) { [weak self] _ in
+                    Task { @MainActor in
+                        guard let self, self.asksForLid else { return }
+                        await self.sendLid(true)
+                    }
+                }
+                RunLoop.main.add(timer, forMode: .common)
+                lidRenewal = timer
+            }
+        } else {
+            lidRenewal?.invalidate()
+            lidRenewal = nil
+        }
+        return await sendLid(staysAwake)
+    }
+
+    @discardableResult
+    private func sendLid(_ staysAwake: Bool) async -> Bool {
+        var isDone = false
+        await refresh(.lid) {
+            do {
+                let status = try await self.connection.setLid(staysAwake)
+                // A late answer says nothing about what was asked since.
+                guard self.asksForLid == staysAwake else { return }
+                if self.isLidHeld != status.isHeld { self.isLidHeld = status.isHeld }
+                isDone = status.isHeld == staysAwake
+            } catch {
+                if self.asksForLid == staysAwake, staysAwake { self.isLidHeld = false }
+                throw error
+            }
+        }
+        return isDone
+    }
+
+    private func forgetLid() {
+        asksForLid = false
+        lidRenewal?.invalidate()
+        lidRenewal = nil
+        if isLidHeld { isLidHeld = false }
     }
 
     // MARK: charge

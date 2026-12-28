@@ -474,6 +474,7 @@ extension BatteryPage {
         func chargeToFullOnce(_ on: Bool) async throws -> ChargeStatus { try answer() }
         func chargeStatus() async throws -> ChargeStatus { try answer() }
         func powerReport() async throws -> PowerReport { throw CancellationError() }
+        func setLid(_ staysAwake: Bool) async throws -> LidStatus { throw CancellationError() }
         func install() async throws {}
         func uninstall() async throws {}
     }
