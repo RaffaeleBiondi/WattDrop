@@ -90,7 +90,7 @@ public final class HistoryStore {
     /// Writes beside the file and renames over it, so that a crash leaves either
     /// the old one or the new one. Created private from the start: when someone
     /// was at their Mac is nobody else's business.
-    private static func replace(_ file: URL, with data: Data) -> Bool {
+    static func replace(_ file: URL, with data: Data) -> Bool {
         let folder = file.deletingLastPathComponent()
         do {
             try FileManager.default.createDirectory(
