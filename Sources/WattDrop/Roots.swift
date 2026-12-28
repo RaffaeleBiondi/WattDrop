@@ -182,7 +182,8 @@ struct WindowRoot: View {
             onHistoryWindow: { monitor.historyWindow = $0 }
         ) {
             PageScaffold(title: "Battery") { _ in
-                BatteryPage(helper: helper, snapshot: monitor.panelSnapshot, proposed: proposal.settings)
+                BatteryPage(helper: helper, snapshot: monitor.panelSnapshot, diary: monitor.panelDiary,
+                            proposed: proposal.settings)
                     .id(proposal.count)
             }
         } fan: {

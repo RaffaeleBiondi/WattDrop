@@ -35,6 +35,10 @@ enum WindowPreview {
             draw(split(.general) {
                 GeneralPage(helper: helper(.missing), theme: .constant(.system))
             }, size: size, theme: theme, to: "\(dir)/general-install-\(theme.rawValue).png")
+            draw(BatteryHealthPage(snapshot: data.snapshot, diary: DiaryPreview.sample(cycles: 87), lastCalibration: nil,
+                                   setUp: Date(timeIntervalSinceNow: -300 * 86_400))
+                    .frame(width: BatteryPage.width).padding(PageStyle.inset),
+                 size: nil, theme: theme, to: "\(dir)/battery-health-\(theme.rawValue).png")
             draw(PowerPage(data: data, helper: helper(.missing)),
                  size: detail(size), theme: theme, to: "\(dir)/power-no-helper-\(theme.rawValue).png")
             for (name, sections, open) in panels {
@@ -65,7 +69,9 @@ enum WindowPreview {
                 split(.history) { HistoryPageView(data: data, window: .constant(.day), hidden: .constant([])) }
             default:
                 MainWindow(navigation: navigation, settings: .shared, helper: helper, data: data) {
-                    PageScaffold(title: "Battery") { _ in BatteryPage(helper: helper, snapshot: data.snapshot) }
+                    PageScaffold(title: "Battery") { _ in
+                        BatteryPage(helper: helper, snapshot: data.snapshot, diary: DiaryPreview.sample(cycles: 87))
+                    }
                 } fan: {
                     PageScaffold(title: "Fan") { _ in
                         FanPage(helper: helper, rpm: fan.rpm, hottest: fan.hottest, limits: fan.limits,

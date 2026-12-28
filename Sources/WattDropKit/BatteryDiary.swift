@@ -213,6 +213,11 @@ public struct CycleTrend: Equatable, Sendable {
         public let date: Date
         public let cycles: Double
         public var id: Date { date }
+
+        public init(date: Date, cycles: Double) {
+            self.date = date
+            self.cycles = cycles
+        }
     }
 
     /// The day this Mac was first set up, or its battery replaced. The count is

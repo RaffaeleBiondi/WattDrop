@@ -53,6 +53,10 @@ final class PowerMonitor: ObservableObject {
     @Published private(set) var panelHottest: Double?
     @Published private(set) var panelFanRPM: Double?
     @Published private(set) var fanLimits: FanLimits?
+    /// Every fan, where there are two.
+    @Published private(set) var panelFanSpeeds: [Double] = []
+    /// What the battery went through. Published only while someone looks.
+    @Published private(set) var panelDiary = BatteryDiary()
 
     /// Measures what only root can. The monitor asks it when it is needed.
     private let helper: HelperModel
@@ -112,6 +116,8 @@ final class PowerMonitor: ObservableObject {
     private let historyStore = HistoryStore()
     private var history: PowerHistory
     private var historyShownAt: TimeInterval = 0
+    private let diaryStore = BatteryDiaryStore()
+    private var diary: BatteryDiary
     private var batterySession: BatterySessionTracker
     private static let sessionKey = "batterySession"
     /// Charging power, averaged like the load. Nil while not charging.
@@ -140,6 +146,7 @@ final class PowerMonitor: ObservableObject {
     init(helper: HelperModel, panelSections: PanelSections = [], historyWindow: PowerHistory.Window = .oneHour) {
         self.helper = helper
         history = historyStore.load()
+        diary = diaryStore.load()
         batterySession = BatterySessionTracker(saved: UserDefaults.standard.data(forKey: Self.sessionKey)
             .flatMap { try? JSONDecoder().decode(BatterySession.self, from: $0) })
         self.panelSections = panelSections
@@ -150,6 +157,31 @@ final class PowerMonitor: ObservableObject {
         reschedule()
         observePowerSource()
         observeSleep()
+        if !diary.hasImported { importDiary() }
+    }
+
+    /// macOS remembers about a week of levels, which is better than a first
+    /// chart with nothing on it. What came in meanwhile is read again anyway.
+    private func importDiary() {
+        Task { [weak self] in
+            let readings = await Task.detached(priority: .utility) { PowerLog.read() }.value
+            guard let self, !self.diary.hasImported else { return }
+            var diary = BatteryDiary()
+            for reading in readings { diary.add(reading) }
+            diary.hasImported = true
+            self.diary = diary
+            self.noteBattery()
+            self.diaryStore.saveNow(self.diary)
+        }
+    }
+
+    private func noteBattery() {
+        diary.add(.init(date: Date(), percent: snapshot.percent.rounded(), isPluggedIn: snapshot.externalConnected,
+                        cycles: snapshot.cycleCount, health: snapshot.health))
+        diaryStore.saveIfDue(diary)
+        // Its own clock moves with every reading; the charts do not.
+        if isPanelVisible, panelDiary.days != diary.days || panelDiary.charges != diary.charges
+            || panelDiary.lastCompletion != diary.lastCompletion { panelDiary = diary }
     }
 
     deinit {
@@ -269,6 +301,7 @@ final class PowerMonitor: ObservableObject {
     /// Writes out what the next launch should still know.
     func saveHistory() {
         historyStore.saveNow(history)
+        diaryStore.saveNow(diary)
         saveSession()
     }
 
@@ -456,6 +489,7 @@ final class PowerMonitor: ObservableObject {
         loadAverage.add(snapshot.systemLoad, at: time)
         history.add(snapshot)
         historyStore.saveIfDue(history)
+        noteBattery()
         if batterySession.add(snapshot, at: Date()) { saveSession() }
         if snapshot.isCharging {
             if chargeAverage == nil { chargeAverage = LoadAverager(window: 60) }
@@ -521,6 +555,9 @@ final class PowerMonitor: ObservableObject {
         if fanReader == nil { fanReader = SMCReader() }
         let rpm = fanReader?.double("F0Ac").flatMap { (0..<20_000).contains($0) ? $0 : nil }
         if panelFanRPM != rpm { panelFanRPM = rpm }
+        let count = min(4, max(1, Int(fanReader?.double("FNum").flatMap { $0.isFinite ? $0 : nil } ?? 1)))
+        let speeds = (0..<count).compactMap { fanReader?.double("F\($0)Ac") }.filter { (0..<20_000).contains($0) }
+        if panelFanSpeeds != speeds { panelFanSpeeds = speeds }
         if fanLimits == nil, let low = fanReader?.double("F0Mn"), let high = fanReader?.double("F0Mx") {
             fanLimits = FanLimits(minimum: low, maximum: high)
         }
@@ -540,6 +577,7 @@ final class PowerMonitor: ObservableObject {
         if !panelTemperatures.isEmpty { panelTemperatures = [] }
         panelHottest = nil
         panelFanRPM = nil
+        panelFanSpeeds = []
     }
 
     private func askHelper() {
