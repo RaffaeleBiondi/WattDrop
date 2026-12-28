@@ -107,7 +107,7 @@ struct PanelRoot: View {
             temperatures: monitor.panelTemperatures.isEmpty ? nil
                 : AnyView(TemperatureRows(readings: monitor.panelTemperatures, s: s)),
             fan: monitor.panelFanRPM == nil ? nil
-                : AnyView(FanRow(rpm: monitor.panelFanRPM, hottest: monitor.panelHottest, status: helper.fan, s: s,
+                : AnyView(FanRow(rpm: monitor.panelFanRPM, speeds: monitor.panelFanSpeeds, hottest: monitor.panelHottest, status: helper.fan, s: s,
                                  onChoose: helper.isReady ? { setFan(atFullSpeed: $0) } : nil)),
             stayAwake: AnyView(StayAwakeRow(model: stayAwake, s: s, isLive: stayAwake.isPanelOpen,
                                             hasHelper: helper.isReady,
@@ -188,7 +188,7 @@ struct WindowRoot: View {
             }
         } fan: {
             PageScaffold(title: "Fan") { _ in
-                FanPage(helper: helper, rpm: monitor.panelFanRPM, hottest: monitor.panelHottest,
+                FanPage(helper: helper, rpm: monitor.panelFanRPM, speeds: monitor.panelFanSpeeds, hottest: monitor.panelHottest,
                         limits: monitor.fanLimits, saved: $settings.fan)
             }
         } temperatures: {

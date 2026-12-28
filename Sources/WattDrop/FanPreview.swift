@@ -40,6 +40,7 @@ enum FanPreview {
             .padding(20)
             .background(Palette(isDark ? .dark : .light).backdrop)
             .environment(\.colorScheme, isDark ? .dark : .light)
+            .environment(\.isRenderedOffscreen, true)
     }
 
     @ViewBuilder private static func content(_ state: String) -> some View {

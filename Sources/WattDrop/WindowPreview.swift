@@ -74,7 +74,7 @@ enum WindowPreview {
                     }
                 } fan: {
                     PageScaffold(title: "Fan") { _ in
-                        FanPage(helper: helper, rpm: fan.rpm, hottest: fan.hottest, limits: fan.limits,
+                        FanPage(helper: helper, rpm: fan.rpm, speeds: [fan.rpm, fan.rpm * 1.08], hottest: fan.hottest, limits: fan.limits,
                                 saved: .constant(FanPreferences(mode: .curve)), hasOtherProgram: false)
                     }
                 } temperatures: {
