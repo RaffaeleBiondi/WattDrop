@@ -201,10 +201,17 @@ public struct StayAwake: Equatable, Sendable {
     /// Conditions that were true when the user pressed Stop. They count again
     /// once they have stopped being true.
     private var dismissed: Set<StayAwakeCondition> = []
+    /// Too hot to stay awake shut. A closed Mac that was let go for that cools,
+    /// and held again would only get hot again, in a bag perhaps. So with the lid
+    /// closed this stays true until it is opened.
+    public private(set) var isTooHotForLid = false
+    /// The same for the battery, whose gauge wavers. The cable ends it too.
+    private var isTooLowForLid = false
 
     public init(rules: StayAwakeRules = StayAwakeRules(), situation: StayAwakeSituation = StayAwakeSituation()) {
         self.rules = rules
         self.situation = situation
+        weighLid()
     }
 
     /// Running on a battery that is at the floor or below it.
@@ -229,8 +236,25 @@ public struct StayAwake: Equatable, Sendable {
     /// Whether closing the lid is to leave the Mac awake. A closed Mac cools
     /// badly, and nobody sees that its battery runs out.
     public var keepsLidAwake: Bool {
-        guard hold != nil, rules.worksWithLidClosed, !situation.isTooHot else { return false }
-        return situation.isPluggedIn || (situation.charge ?? 100) > StayAwakeRules.lidFloor
+        hold != nil && rules.worksWithLidClosed && !isTooHotForLid && !isTooLowForLid
+    }
+
+    /// Takes in the heat and the battery, on top of what a closed lid remembers.
+    private mutating func weighLid() {
+        let isClosed = situation.isLidClosed
+        isTooHotForLid = situation.isTooHot || (isTooHotForLid && isClosed)
+        let floor = max(StayAwakeRules.lidFloor, Double(rules.batteryFloor ?? 0))
+        isTooLowForLid = !situation.isPluggedIn
+            && ((situation.charge ?? 100) <= floor || (isTooLowForLid && isClosed))
+    }
+
+    /// Someone who asks for it at another display is there to see to the Mac. With
+    /// none, it may be in a bag, and only opening the lid tells.
+    private mutating func forgetLid() {
+        guard !situation.isShut else { return }
+        isTooHotForLid = false
+        isTooLowForLid = false
+        weighLid()
     }
 
     /// Behind a closed lid there is nothing to see.
@@ -247,6 +271,7 @@ public struct StayAwake: Equatable, Sendable {
     public mutating func start(_ length: StayAwakeLength, at now: Date) {
         guard !isBatteryLow else { return }
         session = StayAwakeSession(start: now, end: length.seconds.map(now.addingTimeInterval))
+        forgetLid()
     }
 
     /// Starts a session that ends then, or moves the end of the present one.
@@ -255,6 +280,7 @@ public struct StayAwake: Equatable, Sendable {
         // Without an end there was nothing to measure the rest against.
         let start = session.flatMap { $0.end == nil ? nil : $0.start } ?? now
         session = StayAwakeSession(start: start, end: end)
+        forgetLid()
     }
 
     /// Lets the Mac sleep, also where a condition would keep it awake.
@@ -267,12 +293,15 @@ public struct StayAwake: Equatable, Sendable {
     public mutating func set(_ new: StayAwakeRules, at now: Date) -> Ending? {
         dismissed.formIntersection(rules.met(in: situation))
         rules = new
+        // Measured anew, against what may be another floor.
+        isTooLowForLid = false
         return update(situation, at: now)
     }
 
     /// Takes in what changed, the time included.
     public mutating func update(_ new: StayAwakeSituation, at now: Date) -> Ending? {
         situation = new
+        weighLid()
         dismissed.formIntersection(rules.met(in: new))
         guard let session else { return nil }
         if let end = session.end, end <= now {

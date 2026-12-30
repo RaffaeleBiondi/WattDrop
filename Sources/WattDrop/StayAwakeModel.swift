@@ -250,7 +250,10 @@ enum StayAwakeText {
 
     static func lid(_ state: StayAwake, isHeld: Bool, problem: String? = nil) -> String {
         if let problem { return problem }
-        if state.rules.worksWithLidClosed, state.situation.isTooHot { return "Off for now, because the Mac is very hot" }
+        if state.rules.worksWithLidClosed, state.isTooHotForLid {
+            return state.situation.isLidClosed ? "Off until you open the lid, because the Mac got very hot"
+                : "Off for now, because the Mac is very hot"
+        }
         if isHeld { return "On now. The display goes dark, and Sleep in the Apple menu does nothing until you stop" }
         return "The display goes dark and the Mac works on. Leave it where air gets to it, not in a bag"
     }
