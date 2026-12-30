@@ -213,6 +213,12 @@ public struct StayAwake: Equatable, Sendable {
         return charge <= Double(floor)
     }
 
+    /// Whether `batteryIsLow` can still come. Never for a condition, which lets go
+    /// without a word, and on the cable too, since it can be pulled out.
+    public var mayEndOnLowBattery: Bool {
+        session != nil && situation.charge != nil && rules.batteryFloor != nil
+    }
+
     /// Nil when the Mac may sleep.
     public var hold: Hold? {
         if isBatteryLow { return nil }

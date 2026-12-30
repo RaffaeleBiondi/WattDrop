@@ -111,8 +111,8 @@ final class Settings: ObservableObject {
         defaults.set(openSections.rawValue, forKey: "openSections")
     }
 
-    /// Asked the first time a charge limit is in force, so that whoever sets none
-    /// is never prompted.
+    /// Asked the first time a charge limit is in force, or a session of Stay Awake
+    /// that a low battery may end, so that whoever uses neither is never prompted.
     func requestNotificationsOnce() {
         guard !askedForNotifications else { return }
         askedForNotifications = true

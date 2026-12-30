@@ -81,6 +81,75 @@ final class StayAwakeModelTests: XCTestCase {
         XCTAssertNil(fake.request)
     }
 
+    /// On the cable, with a battery to fall back on.
+    private func laptop(_ model: StayAwakeModel, percent: Double = 80, isPluggedIn: Bool = true) {
+        var snapshot = PowerSnapshot()
+        snapshot.percent = percent
+        snapshot.externalConnected = isPluggedIn
+        model.powerChanged(snapshot)
+    }
+
+    func testANoticeIsAheadOnceASessionIsStarted() {
+        let ways: [(StayAwakeModel) -> Void] = [
+            { $0.toggle() }, { $0.start(.untilStopped) }, { $0.start(until: Date(timeIntervalSinceNow: 600)) },
+        ]
+        for start in ways {
+            let model = StayAwakeModel(holder: fake, defaults: nil)
+            var asked = 0
+            model.onNoticeAhead = { asked += 1 }
+            laptop(model)
+            XCTAssertEqual(asked, 0, "nobody has asked for anything")
+            start(model)
+            XCTAssertEqual(asked, 1)
+            laptop(model, percent: 50, isPluggedIn: false)
+            model.stop()
+            XCTAssertEqual(asked, 1)
+        }
+    }
+
+    func testNoNoticeIsAheadWhereNoneCanCome() {
+        let model = StayAwakeModel(holder: fake, defaults: nil)
+        var asked = 0
+        model.onNoticeAhead = { asked += 1 }
+        model.powerChanged(nil)
+        model.start(.untilStopped)
+        XCTAssertEqual(asked, 0, "no battery")
+        model.stop()
+
+        laptop(model, percent: 15, isPluggedIn: false)
+        model.start(.untilStopped)
+        XCTAssertFalse(model.isOn)
+        XCTAssertEqual(asked, 0, "too low to start")
+
+        laptop(model)
+        model.rules.batteryFloor = nil
+        model.start(.untilStopped)
+        XCTAssertEqual(asked, 0, "goes on at any charge")
+        model.rules.batteryFloor = 20
+        XCTAssertEqual(asked, 1, "now it may end")
+    }
+
+    func testAConditionLetsGoWithoutANotice() {
+        let defaults = emptyDefaults()
+        let model = StayAwakeModel(holder: fake, defaults: defaults)
+        let app = StayAwakeApp(id: "com.example.render", name: "Render")
+        // Also at the next launch, when the rules are there from the start.
+        for model in [model, StayAwakeModel(holder: fake, defaults: defaults)] {
+            var asked = 0, ending: StayAwake.Ending?
+            model.onNoticeAhead = { asked += 1 }
+            model.onEnding = { ending = $0 }
+            var situation = StayAwakeSituation(isPluggedIn: false, charge: 80, runningApps: [app.id])
+            model.update(situation)
+            if model.rules.apps.isEmpty { model.rules.apps = [app] }
+            XCTAssertTrue(model.isOn)
+            situation.charge = 15
+            model.update(situation)
+            XCTAssertFalse(model.isOn)
+            XCTAssertNil(ending)
+            XCTAssertEqual(asked, 0)
+        }
+    }
+
     func testStepsMoveTheEndOfASessionButNeverEndIt() throws {
         let model = StayAwakeModel(holder: fake, defaults: nil)
         model.start(.minutes(8))

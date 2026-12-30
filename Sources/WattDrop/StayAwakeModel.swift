@@ -21,6 +21,9 @@ final class StayAwakeModel: ObservableObject {
 
     /// Called when a session ends by itself.
     var onEnding: ((StayAwake.Ending) -> Void)?
+    /// Called when the user starts or changes a session that a low battery may end,
+    /// so before there is anything to tell them about it.
+    var onNoticeAhead: (() -> Void)?
     /// Called when the lid closes on a Mac that goes on working.
     var onShut: (() -> Void)?
 
@@ -85,6 +88,7 @@ final class StayAwakeModel: ObservableObject {
             guard newValue != state.rules else { return }
             store(newValue, Self.rulesKey)
             change { $0.set(newValue, at: Date()) }
+            tellOfNotice()
         }
     }
 
@@ -99,6 +103,7 @@ final class StayAwakeModel: ObservableObject {
 
     func start() {
         change { [length] in $0.start(length, at: Date()); return nil }
+        tellOfNotice()
     }
 
     func start(_ length: StayAwakeLength) {
@@ -108,9 +113,14 @@ final class StayAwakeModel: ObservableObject {
 
     func start(until end: Date) {
         change { $0.start(until: end, at: Date()); return nil }
+        tellOfNotice()
     }
 
     func stop() { change { $0.stop(); return nil } }
+
+    private func tellOfNotice() {
+        if state.mayEndOnLowBattery { onNoticeAhead?() }
+    }
 
     /// Sets the length, and starts anew with it if the Mac is being kept awake.
     func choose(_ length: StayAwakeLength) {

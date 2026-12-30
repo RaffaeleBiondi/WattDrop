@@ -225,6 +225,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
            let minutes = Double(CommandLine.arguments[i + 1]) {
             stayAwake.start(until: Date(timeIntervalSinceNow: minutes * 60))
         }
+        // Only from here on, so that the session above, which is a test, asks nothing.
+        stayAwake.onNoticeAhead = { Settings.shared.requestNotificationsOnce() }
 
         // --selftest exercises the real popover: SwiftUI only builds a hosting
         // controller's view when it is actually shown, so an offscreen render
