@@ -73,7 +73,22 @@ public struct BatteryDiary: Codable, Equatable, Sendable {
         var cyclesDate: Date?
     }
 
-    /// Oldest first, both.
+    /// What is dated later than the clock now says, after it went back. Either
+    /// it had run ahead, or it is wrong now and this is the true history. There
+    /// is no telling which, so it is kept apart until its time comes.
+    private struct Ahead: Codable, Equatable, Sendable {
+        /// What the clock went back from, and to.
+        var from: Date
+        var to: Date
+        var days: [Day]
+        var charges: [Charge]
+        var completion: Completion?
+        var replaced: Date?
+
+        var due: Date { days.first?.start ?? from }
+    }
+
+    /// Oldest first, both, and none later than the last reading.
     public private(set) var days: [Day] = []
     public private(set) var charges: [Charge] = []
     public private(set) var lastCompletion: Completion?
@@ -86,6 +101,7 @@ public struct BatteryDiary: Codable, Equatable, Sendable {
     public var hasImported = false
 
     private var last: Last?
+    private var ahead: Ahead?
     private var isCharging = false
 
     /// Ten years, and more charges than a chart will ever show.
@@ -95,6 +111,10 @@ public struct BatteryDiary: Codable, Equatable, Sendable {
     /// After a longer pause nobody knows which day the change belongs to.
     static let longestPause: TimeInterval = 86_400
     static let shortBreak: TimeInterval = 900
+    /// The clock is put right by seconds, and the log and the battery overlap by
+    /// little more. Waiting that out costs nothing: the change is counted once
+    /// the time is reached again. Past a few hours that is too long to wait.
+    static let longestOverlap: TimeInterval = 3 * 3600
 
     public init() {}
 
@@ -108,16 +128,17 @@ public struct BatteryDiary: Codable, Equatable, Sendable {
             return true
         }
         let pause = reading.date.timeIntervalSince(last.date)
-        // The clock went back, or the log and the battery overlap.
-        guard pause >= 0 else { return false }
+        let wentBack = pause < -Self.longestOverlap
+        guard pause >= 0 || wentBack else { return false }
 
         let before = self
+        if wentBack { goBack(to: reading.date, from: last.date) } else { catchUp(to: reading.date, after: pause) }
         self.last?.date = reading.date
         if !reading.isPluggedIn { endCharge() }
 
         let change = reading.percent - last.level
         let isUnexplained = !reading.isPluggedIn && change > 0
-        if pause > Self.longestPause {
+        if wentBack || pause > Self.longestPause {
             endCharge()
             self.last?.level = reading.percent
         } else if isUnexplained {
@@ -152,6 +173,56 @@ public struct BatteryDiary: Codable, Equatable, Sendable {
             || replaced != before.replaced
     }
 
+    /// Sets apart what is dated after `date`, on top of what already was.
+    private mutating func goBack(to date: Date, from: Date) {
+        endCharge()
+        let allDays = days + (ahead?.days ?? []), allCharges = charges + (ahead?.charges ?? [])
+        days = allDays.filter { $0.start <= date }
+        charges = allCharges.filter { $0.end <= date }
+        var apart = Ahead(from: max(from, ahead?.from ?? from), to: date, days: allDays.filter { $0.start > date },
+                          charges: allCharges.filter { $0.end > date }, completion: ahead?.completion, replaced: ahead?.replaced)
+        // These did happen, and by now at the latest.
+        let known = days.last?.start ?? date
+        if let late = lastCompletion, late.before > date {
+            apart.completion = apart.completion ?? late
+            lastCompletion = Completion(cycles: late.cycles, after: late.after <= date ? late.after : known, before: date)
+        }
+        if let late = replaced, late > date {
+            apart.replaced = apart.replaced ?? late
+            replaced = date
+        }
+        if let read = last?.cyclesDate, read > date { last?.cyclesDate = known }
+        ahead = apart
+    }
+
+    /// Puts back what was set apart, once its time has come.
+    private mutating func catchUp(to date: Date, after pause: TimeInterval) {
+        guard var apart = ahead, date >= apart.due else { return }
+        // A charge under way stays the last one.
+        let current = isCharging ? charges.popLast() : nil
+        days += apart.days.filter { $0.start <= date }
+        charges += apart.charges.filter { $0.end <= date } + [current].compactMap { $0 }
+        apart.days.removeAll { $0.start <= date }
+        apart.charges.removeAll { $0.end <= date }
+        ahead = apart
+        guard date >= apart.from else { return }
+        ahead = nil
+        // A leap means that the clock was wrong in between, as far as anyone
+        // can tell: the old dates hold, and what came since is only known to
+        // have happened by now.
+        guard pause > Self.longestPause else { return }
+        if let completion = apart.completion {
+            lastCompletion = completion
+        } else if let since = lastCompletion, since.before >= apart.to {
+            lastCompletion?.before = date
+        }
+        if let old = apart.replaced {
+            replaced = old
+        } else if let since = replaced, since >= apart.to {
+            replaced = date
+        }
+    }
+
     private mutating func append(_ charge: Charge) {
         // A cable pulled out for a moment does not make two of one.
         if let last = charges.last, charge.start.timeIntervalSince(last.end) < Self.shortBreak,
@@ -178,11 +249,15 @@ public struct BatteryDiary: Codable, Equatable, Sendable {
             if cycles > known {
                 lastCompletion = Completion(cycles: cycles, after: last?.cyclesDate ?? reading.date, before: reading.date)
                 drainedSinceCompletion = 0
+                ahead?.completion = nil
             } else if cycles < known {
                 for j in days.indices { days[j].cycles = nil }
                 lastCompletion = nil
                 drainedSinceCompletion = nil
                 replaced = reading.date
+                for j in (ahead?.days ?? []).indices { ahead?.days[j].cycles = nil }
+                ahead?.completion = nil
+                ahead?.replaced = nil
             }
         }
         last?.cycles = cycles
@@ -244,10 +319,18 @@ public struct CycleTrend: Equatable, Sendable {
     public init?(_ diary: BatteryDiary, cycles: Int?, design: Int?, setUp: Date?, now: Date) {
         guard let cycles, cycles >= 0 else { return nil }
         self.design = design
-        let recorded = diary.days.compactMap { day in day.cycles.map { Point(date: day.start, cycles: Double($0)) } }
-        seen = recorded.filter { $0.date < now } + [Point(date: now, cycles: Double(cycles))]
         let start = (diary.replaced ?? setUp).flatMap { $0 < now ? $0 : nil }
         self.start = start
+        // A wrong clock leaves a day where it does not belong. The count began
+        // at the start and only goes up, so what says otherwise is left out.
+        let earliest = start.map { $0 - 86_400 } ?? .distantPast
+        var seen = [Point(date: now, cycles: Double(cycles))], lowest = cycles
+        for day in diary.days.reversed() where day.start < now && day.start > earliest {
+            guard let count = day.cycles, count <= lowest else { continue }
+            lowest = count
+            seen.append(Point(date: day.start, cycles: Double(count)))
+        }
+        self.seen = seen.reversed()
         let months = start.map { now.timeIntervalSince($0) / Self.month } ?? 0
         let pace = months >= 2 && cycles > 0 ? Double(cycles) / months : nil
         perMonth = pace
