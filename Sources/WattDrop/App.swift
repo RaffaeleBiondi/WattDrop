@@ -132,6 +132,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private let proposal = ChargeProposal()
     private let stayAwake = StayAwakeModel(holder: SleepAssertion(), defaults: .standard)
     private lazy var stayAwakeMenu = StayAwakeMenu(model: stayAwake)
+    private lazy var sleepDebt = SleepDebt(
+        isSleepDisabled: MacLid.isSleepDisabled,
+        owesSleep: { [stayAwake] in stayAwake.state.owesSleep },
+        release: { [helper] in await helper.setLid(false) },
+        sleepNow: { PowerCommand.sleep.run() })
     private var window: WindowController!
     private var subscriptions = Set<AnyCancellable>()
     private var watch = CalibrationNotice()
@@ -197,10 +202,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             Notifier.post("The Mac can sleep again", "The battery is low, so WattDrop stopped keeping it awake.")
         }
         stayAwake.onShut = { PowerCommand.displayOff.run() }
+        helper.onLidHeld = { [sleepDebt] in sleepDebt.held() }
+        // The lid was opened, another display is there, or the Mac stays awake again.
+        stayAwake.$state.map(\.owesSleep).removeDuplicates().sink { [sleepDebt] owesSleep in
+            if !owesSleep { sleepDebt.drop() }
+        }.store(in: &subscriptions)
+        let workspace = NSWorkspace.shared.notificationCenter
+        workspace.publisher(for: NSWorkspace.willSleepNotification)
+            .merge(with: workspace.publisher(for: NSWorkspace.didWakeNotification))
+            .sink { [sleepDebt] _ in sleepDebt.drop() }.store(in: &subscriptions)
         // Also when the helper has only just been installed.
         stayAwake.$state.map(\.keepsLidAwake).combineLatest(helper.$state.map { $0 == .ready })
             .removeDuplicates { $0 == $1 }.receive(on: DispatchQueue.main).sink { [weak self] wanted, isReady in
-                if isReady { self?.setLid(wanted) }
+                self?.setLid(wanted, isReady: isReady)
             }.store(in: &subscriptions)
         // Published values arrive before they are stored.
         stayAwake.$state.map(\.hold).removeDuplicates().receive(on: RunLoop.main).sink { [weak self] _ in
@@ -286,12 +300,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         }
     }
 
-    private func setLid(_ staysAwake: Bool) {
-        guard staysAwake || helper.asksForLid else { return }
-        Task {
-            guard await helper.setLid(staysAwake), !staysAwake, stayAwake.state.owesSleep else { return }
-            PowerCommand.sleep.run()
-        }
+    private func setLid(_ staysAwake: Bool, isReady: Bool) {
+        guard staysAwake else { return sleepDebt.settle() }
+        sleepDebt.hold()
+        if isReady { Task { await helper.setLid(true) } }
     }
 
     /// The helper would give the fan back by itself a few seconds after the app

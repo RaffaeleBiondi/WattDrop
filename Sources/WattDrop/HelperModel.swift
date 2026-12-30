@@ -59,6 +59,8 @@ final class HelperModel: ObservableObject {
     @Published private(set) var isLidHeld = false
     /// Whether that has been asked for, and has to be renewed.
     private(set) var asksForLid = false
+    /// Called each time the helper says that it is.
+    var onLidHeld: (() -> Void)?
     private var lidRenewal: Timer?
     private var again: Task<Void, Never>?
     private let retry: Duration
@@ -211,7 +213,7 @@ final class HelperModel: ObservableObject {
     /// again: an app that is gone must not leave a Mac that cannot sleep.
     @discardableResult
     func setLid(_ staysAwake: Bool) async -> Bool {
-        guard isReady else { return false }
+        guard isReady || !staysAwake else { return false }
         asksForLid = staysAwake
         if staysAwake {
             if lidRenewal == nil {
@@ -228,6 +230,8 @@ final class HelperModel: ObservableObject {
             lidRenewal?.invalidate()
             lidRenewal = nil
         }
+        // Without renewals the helper lets go by itself.
+        guard isReady else { return false }
         return await sendLid(staysAwake)
     }
 
@@ -241,6 +245,7 @@ final class HelperModel: ObservableObject {
                 guard self.asksForLid == staysAwake else { return }
                 if self.isLidHeld != status.isHeld { self.isLidHeld = status.isHeld }
                 isDone = status.isHeld == staysAwake
+                if staysAwake, status.isHeld { self.onLidHeld?() }
             } catch {
                 if self.asksForLid == staysAwake, staysAwake { self.isLidHeld = false }
                 throw error

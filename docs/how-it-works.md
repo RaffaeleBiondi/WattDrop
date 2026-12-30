@@ -202,10 +202,16 @@ They do not prevent sleep that someone asks for, by closing the lid or from the 
 
 When the lid closes and there is no other display, the app turns the display off, as nobody
 can see it. When it ends with the lid still closed, the app puts the Mac to sleep, which macOS
-does not catch up on by itself. It also ends when macOS reports a critical temperature, or
-at 5% on battery even if no charge was chosen.
+does not catch up on by itself. That takes sleep to be on again. If the helper does not manage
+it at once, the app asks again for 15 seconds and looks every 3 for up to 90, longer than the
+helper takes to let go by itself. It stops as soon as the lid opens, a display is connected or
+the Mac has slept, and it leaves a Mac alone whose sleep someone else has turned off. Quitting
+the app lets the Mac sleep, but does not send it to sleep.
 
-`StayAwake` decides, and nothing is polled for it: the app looks again when macOS announces a
+It also ends when macOS reports a critical temperature, or at 5% on battery even if no charge
+was chosen.
+
+`StayAwake` decides, and nothing else is polled for it: the app looks again when macOS announces a
 change of power, displays or running apps, and one timer waits for the end of a session.
 Core Animation moves the water, and only while the panel or the page is open.
 
@@ -614,6 +620,7 @@ Sources/WattDrop/        the app
   FanCurveEditor.swift    the curve, drawn by hand
   StayAwakeModel.swift    follows the Mac and holds the request
   LidWatcher.swift        hears the lid close
+  SleepDebt.swift         the sleep a closed Mac is owed afterwards
   StayAwakeDial.swift     the ring and the water
   StayAwakeView.swift     the section, the page and the menu
   TemperatureView.swift   the temperatures, on their page and in the panel
