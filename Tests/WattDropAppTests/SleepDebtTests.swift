@@ -146,6 +146,38 @@ final class SleepDebtTests: XCTestCase {
         }
     }
 
+    /// The helper does not let go at once, and by the time it has, the Mac has cooled.
+    func testAMacThatCoolsWhileShutIsStillSentToSleep() async {
+        var rules = StayAwakeRules()
+        rules.worksWithLidClosed = true
+        let model = StayAwakeModel(fixed: StayAwake(rules: rules), length: .untilStopped)
+        func change(_ edit: (inout StayAwakeSituation) -> Void) {
+            var situation = model.state.situation
+            edit(&situation)
+            model.update(situation)
+        }
+        var isSleepDisabled = false, sleeps = 0, looks = 0
+        let debt = SleepDebt(
+            isSleepDisabled: { isSleepDisabled }, owesSleep: { model.state.owesSleep },
+            release: { false }, sleepNow: { sleeps += 1 }, now: { 0 },
+            pause: { _ in
+                looks += 1
+                if looks == 1 { change { $0.isTooHot = false } }
+                if looks == 2 { isSleepDisabled = false }
+            })
+        model.start()
+        change { $0.isLidClosed = true }
+        debt.hold()
+        isSleepDisabled = true
+        debt.held()
+        change { $0.isTooHot = true }
+        XCTAssertFalse(model.state.keepsLidAwake)
+        debt.settle()
+        await debt.task?.value
+        XCTAssertFalse(model.state.keepsLidAwake)
+        XCTAssertEqual(sleeps, 1)
+    }
+
     func testWhatIsOwedIsLookedUpWhenItMatters() async {
         keepAwakeShut()
         at(6) { [unowned self] in owesSleep = false; isSleepDisabled = false }

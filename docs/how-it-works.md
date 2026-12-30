@@ -209,7 +209,9 @@ the Mac has slept, and it leaves a Mac alone whose sleep someone else has turned
 the app lets the Mac sleep, but does not send it to sleep.
 
 It also ends when macOS reports a critical temperature, or at 5% on battery even if no charge
-was chosen.
+was chosen. A closed Mac that got that hot is not kept awake again when it has cooled, for in a
+bag it would only get hot again. That takes opening the lid, or a new start at another display.
+After a low battery it takes the lid or the cable, not a gauge that wavers by a percent.
 
 `StayAwake` decides, and nothing else is polled for it: the app looks again when macOS announces a
 change of power, displays or running apps, and one timer waits for the end of a session.

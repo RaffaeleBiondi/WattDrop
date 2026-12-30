@@ -68,6 +68,25 @@ final class StayAwakeModelTests: XCTestCase {
         XCTAssertEqual(fake.request, .systemAndDisplay)
     }
 
+    func testTheLidSaysHowLongHeatKeepsItOff() {
+        let model = StayAwakeModel(holder: fake, defaults: nil)
+        model.rules.worksWithLidClosed = true
+        model.start(.untilStopped)
+        var situation = StayAwakeSituation(hasExternalDisplay: true)
+        func text(isClosed: Bool, isTooHot: Bool) -> String {
+            situation.isLidClosed = isClosed
+            situation.isTooHot = isTooHot
+            model.update(situation)
+            return StayAwakeText.lid(model.state, isHeld: false)
+        }
+        let usual = text(isClosed: false, isTooHot: false)
+        XCTAssertEqual(text(isClosed: false, isTooHot: true), "Off for now, because the Mac is very hot")
+        let latched = "Off until you open the lid, because the Mac got very hot"
+        XCTAssertEqual(text(isClosed: true, isTooHot: true), latched)
+        XCTAssertEqual(text(isClosed: true, isTooHot: false), latched)
+        XCTAssertEqual(text(isClosed: false, isTooHot: false), usual)
+    }
+
     func testUnpluggingOnALowBatteryLetsGo() {
         let model = StayAwakeModel(holder: fake, defaults: nil)
         var snapshot = PowerSnapshot()

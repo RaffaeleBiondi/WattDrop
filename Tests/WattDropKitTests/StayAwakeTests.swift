@@ -254,6 +254,107 @@ final class StayAwakeTests: XCTestCase {
         XCTAssertTrue(shut { $0.isTooHot = true }.owesSleep)
     }
 
+    /// Changes what is going on, as macOS would announce it.
+    private func change(_ awake: inout StayAwake, _ edit: (inout StayAwakeSituation) -> Void) {
+        var situation = awake.situation
+        edit(&situation)
+        _ = awake.update(situation, at: Date())
+    }
+
+    func testAShutMacThatGotTooHotStaysLetGoUntilTheLidOpens() {
+        var awake = shut()
+        change(&awake) { $0.isTooHot = true }
+        XCTAssertTrue(awake.owesSleep)
+        change(&awake) { $0.isTooHot = false }
+        XCTAssertFalse(awake.keepsLidAwake, "it would only get hot again")
+        XCTAssertTrue(awake.owesSleep)
+        change(&awake) { $0.isPluggedIn = true }
+        XCTAssertFalse(awake.keepsLidAwake, "the cable does not cool it")
+        change(&awake) { $0.isLidClosed = false }
+        XCTAssertTrue(awake.keepsLidAwake)
+        change(&awake) { $0.isLidClosed = true }
+        XCTAssertTrue(awake.keepsLidAwake)
+        XCTAssertFalse(awake.owesSleep)
+    }
+
+    func testHeatCountsOnlyIfItLastsUntilTheLidCloses() {
+        var awake = shut { $0.isLidClosed = false }
+        change(&awake) { $0.isTooHot = true }
+        XCTAssertFalse(awake.keepsLidAwake)
+        change(&awake) { $0.isTooHot = false }
+        change(&awake) { $0.isLidClosed = true }
+        XCTAssertTrue(awake.keepsLidAwake, "it cooled in the open")
+
+        change(&awake) { $0.isLidClosed = false; $0.isTooHot = true }
+        change(&awake) { $0.isLidClosed = true }
+        change(&awake) { $0.isTooHot = false }
+        XCTAssertFalse(awake.keepsLidAwake)
+        XCTAssertTrue(awake.owesSleep)
+    }
+
+    func testNeitherRulesNorSessionsBringBackAHotShutMac() {
+        var awake = shut { $0.isTooHot = true }
+        change(&awake) { $0.isTooHot = false }
+        let chosen = awake.rules
+        _ = awake.set(StayAwakeRules(), at: Date())
+        _ = awake.set(chosen, at: Date())
+        awake.start(.minutes(30), at: Date())
+        awake.start(until: Date(timeIntervalSinceNow: 600), at: Date())
+        XCTAssertFalse(awake.keepsLidAwake)
+        awake.stop()
+        awake.start(.untilStopped, at: Date())
+        XCTAssertFalse(awake.keepsLidAwake)
+        // And none of it outlasts the lid.
+        change(&awake) { $0.isLidClosed = false }
+        change(&awake) { $0.isLidClosed = true }
+        XCTAssertTrue(awake.keepsLidAwake)
+    }
+
+    func testWithAnotherDisplayOnlyTheUserBringsBackAHotShutMac() {
+        var awake = shut { $0.hasExternalDisplay = true; $0.isTooHot = true }
+        awake.start(.untilStopped, at: Date())
+        XCTAssertFalse(awake.keepsLidAwake, "still hot")
+        change(&awake) { $0.isTooHot = false }
+        XCTAssertFalse(awake.keepsLidAwake)
+        XCTAssertFalse(awake.owesSleep)
+        var unplugged = awake
+        change(&unplugged) { $0.hasExternalDisplay = false }
+        XCTAssertTrue(unplugged.owesSleep, "off the desk and into a bag")
+        awake.start(.untilStopped, at: Date())
+        XCTAssertTrue(awake.keepsLidAwake)
+    }
+
+    func testAWaveringGaugeDoesNotBringBackAShutMacButTheCableDoes() {
+        var awake = shut()
+        change(&awake) { $0.charge = 5 }
+        change(&awake) { $0.charge = 6 }
+        XCTAssertFalse(awake.keepsLidAwake)
+        XCTAssertTrue(awake.owesSleep)
+        change(&awake) { $0.isPluggedIn = true }
+        XCTAssertTrue(awake.keepsLidAwake)
+        change(&awake) { $0.isPluggedIn = false }
+        XCTAssertTrue(awake.keepsLidAwake, "above the floor, and nothing is left of the last time")
+        change(&awake) { $0.charge = 5 }
+        change(&awake) { $0.isLidClosed = false; $0.charge = 6 }
+        change(&awake) { $0.isLidClosed = true }
+        XCTAssertTrue(awake.keepsLidAwake)
+    }
+
+    /// A session ends for good at the chosen charge, a condition does not.
+    func testAWaveringGaugeAtTheChosenFloorDoesNotBringBackAShutMac() {
+        var situation = StayAwakeSituation(isPluggedIn: false, charge: 21, runningApps: [xcode.id])
+        situation.isLidClosed = true
+        var awake = StayAwake(rules: rules { $0.worksWithLidClosed = true; $0.apps = [xcode] }, situation: situation)
+        XCTAssertTrue(awake.keepsLidAwake)
+        change(&awake) { $0.charge = 20 }
+        change(&awake) { $0.charge = 21 }
+        XCTAssertFalse(awake.keepsLidAwake)
+        var lower = awake.rules
+        lower.batteryFloor = 10
+        _ = awake.set(lower, at: Date())
+        XCTAssertTrue(awake.keepsLidAwake, "the new floor is far away")
+    }
+
     func testWithAnotherDisplayAClosedLidOwesNoSleep() {
         var awake = shut { $0.hasExternalDisplay = true }
         XCTAssertTrue(awake.keepsDisplayAwake)
