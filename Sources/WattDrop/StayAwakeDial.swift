@@ -12,11 +12,18 @@ struct StayAwakeDialView: View {
     let size: CGFloat
     /// Whether it is on screen. Off it, and in renders, everything stands still.
     var isLive = true
+    /// Felt in the trackpad at every new length. Tests leave it out, or the
+    /// real one would shake.
+    var click: () -> Void = {
+        NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+    }
 
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// While the ring is being turned.
     @State private var turning: Double?
+    /// Falls back by itself, also when a turn is cut short and never ends.
+    @GestureState private var isTurning = false
     @State private var isHovered = false
 
     private var ring: CGFloat { size * 0.062 }
@@ -24,12 +31,12 @@ struct StayAwakeDialView: View {
     private var vessel: CGFloat { size - handle * 2 - size * 0.05 }
 
     var body: some View {
-        // Only a session with an end has anything to count.
-        if isLive, model.session?.end != nil {
-            TimelineView(.periodic(from: .now, by: 1)) { _ in dial(at: Date()) }
-        } else {
+        // One view, whether or not there is an end to count down to: a turn of
+        // the ring changes that, and does not outlive the view it began in.
+        TimelineView(Countdown(isCounting: isLive && model.session?.end != nil)) { _ in
             dial(at: Date())
         }
+        .onChange(of: isTurning) { if !isTurning { turning = nil } }
     }
 
     private func dial(at now: Date) -> some View {
@@ -111,6 +118,7 @@ struct StayAwakeDialView: View {
 
     private func turnGesture(from shown: Double) -> some Gesture {
         DragGesture(minimumDistance: 1)
+            .updating($isTurning) { _, isTurning, _ in isTurning = true }
             .onChanged { drag in
                 let middle = size / 2
                 // Near the middle the smallest move is half a turn.
@@ -122,7 +130,7 @@ struct StayAwakeDialView: View {
                 let length = StayAwakeDial.length(at: new)
                 guard length != model.length else { return }
                 model.choose(length)
-                NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+                click()
             }
             .onEnded { _ in
                 model.choose(StayAwakeDial.length(at: turning ?? shown))
@@ -198,6 +206,19 @@ struct StayAwakeDialView: View {
     private struct Ripple {
         var scale = 1.0
         var opacity = 0.0
+    }
+}
+
+/// Every second while there is something to count, and otherwise just once.
+struct Countdown: TimelineSchedule {
+    let isCounting: Bool
+
+    func entries(from start: Date, mode: Mode) -> AnyIterator<Date> {
+        var next: Date? = start
+        return AnyIterator {
+            defer { next = isCounting ? next?.addingTimeInterval(1) : nil }
+            return next
+        }
     }
 }
 

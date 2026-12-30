@@ -199,13 +199,20 @@ final class StayAwakeModelTests: XCTestCase {
 @MainActor
 final class StayAwakeDialTests: XCTestCase {
     private let size: CGFloat = 200
+    private var clicks = 0
+
+    /// Counts its clicks, for the real ones shake the trackpad of whoever is
+    /// working on this Mac.
+    private func dial(_ model: StayAwakeModel) -> StayAwakeDialView {
+        StayAwakeDialView(model: model, size: size, click: { [weak self] in self?.clicks += 1 })
+    }
 
     private func window(_ model: StayAwakeModel) -> NSWindow {
         _ = NSApplication.shared
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: size, height: size),
                               styleMask: [.borderless], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
-        window.contentView = NSHostingView(rootView: StayAwakeDialView(model: model, size: size))
+        window.contentView = NSHostingView(rootView: dial(model))
         window.contentView?.layoutSubtreeIfNeeded()
         // SwiftUI ignores the mouse in a window that is not up.
         window.alphaValue = 0
@@ -247,10 +254,99 @@ final class StayAwakeDialTests: XCTestCase {
         send(.leftMouseUp, onRing(0.5), to: window)
         XCTAssertEqual(model.length, .minutes(180))
         XCTAssertFalse(model.isOn)
+        XCTAssertGreaterThan(clicks, 0)
         // On past the top, it stays at "until stopped".
         send(.leftMouseDown, onRing(0.5), to: window)
         for step in 1...11 { send(.leftMouseDragged, onRing(0.5 + 0.05 * Double(step)), to: window) }
         send(.leftMouseUp, onRing(1.05), to: window)
         XCTAssertEqual(model.length, .untilStopped)
+    }
+
+    /// Turns the ring from one point to another, in small steps.
+    private func turn(from start: Double, to end: Double, in window: NSWindow) {
+        for step in 1...10 {
+            send(.leftMouseDragged, onRing(start + (end - start) * Double(step) / 10), to: window)
+        }
+    }
+
+    /// A ring still held at the top would take a turn up from 30 minutes for
+    /// one past the top, and stay where it is.
+    private func expectRingFollows(_ model: StayAwakeModel, in window: NSWindow, line: UInt = #line) {
+        model.stop()
+        model.choose(.minutes(30))
+        settle()
+        send(.leftMouseDown, onRing(0.125), to: window)
+        turn(from: 0.125, to: 0.25, in: window)
+        send(.leftMouseUp, onRing(0.25), to: window)
+        XCTAssertEqual(model.length, .minutes(60), line: line)
+    }
+
+    func testASessionCanBeTurnedToNoEndAndBackInOneGo() {
+        let model = StayAwakeModel(holder: NoWakeHolder(), defaults: nil)
+        let window = window(model)
+        model.start(.minutes(480))
+        settle()
+        send(.leftMouseDown, onRing(0.75), to: window)
+        turn(from: 0.75, to: 1, in: window)
+        XCTAssertTrue(model.isOn)
+        XCTAssertNil(model.session?.end)
+        // SwiftUI keeps a view it has replaced, and its gesture, for a couple
+        // of seconds.
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 3))
+        turn(from: 1, to: 0.75, in: window)
+        XCTAssertEqual(model.length, .minutes(480))
+        XCTAssertNotNil(model.session?.end)
+        turn(from: 0.75, to: 1, in: window)
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 3))
+        send(.leftMouseUp, onRing(1), to: window)
+        XCTAssertEqual(model.length, .untilStopped)
+        expectRingFollows(model, in: window)
+    }
+
+    func testATurnCutShortLetsGoOfTheRing() {
+        struct Host: View {
+            let dial: StayAwakeDialView
+            var isDisabled = false
+            var body: some View { dial.disabled(isDisabled) }
+        }
+        let model = StayAwakeModel(holder: NoWakeHolder(), defaults: nil)
+        model.length = .minutes(480)
+        let window = window(model), view = NSHostingView(rootView: Host(dial: dial(model)))
+        window.contentView = view
+        settle()
+        send(.leftMouseDown, onRing(0.75), to: window)
+        turn(from: 0.75, to: 1, in: window)
+        XCTAssertEqual(model.length, .untilStopped)
+        view.rootView.isDisabled = true
+        settle()
+        view.rootView.isDisabled = false
+        settle()
+        send(.leftMouseUp, onRing(1), to: window)
+        expectRingFollows(model, in: window)
+    }
+
+    func testNothingTicksWithoutAnythingToCount() {
+        final class Ticks { var count = 0 }
+        struct Host: View {
+            let ticks: Ticks
+            var isCounting = false
+            var body: some View {
+                TimelineView(Countdown(isCounting: isCounting)) { _ in
+                    let _ = ticks.count += 1
+                    Color.clear
+                }
+            }
+        }
+        let model = StayAwakeModel(holder: NoWakeHolder(), defaults: nil)
+        let ticks = Ticks(), window = window(model), view = NSHostingView(rootView: Host(ticks: ticks))
+        window.contentView = view
+        for isCounting in [false, true, false] {
+            view.rootView.isCounting = isCounting
+            settle()
+            ticks.count = 0
+            RunLoop.main.run(until: Date(timeIntervalSinceNow: 2.5))
+            XCTAssertEqual(ticks.count > 0, isCounting)
+            XCTAssertLessThanOrEqual(ticks.count, 3)
+        }
     }
 }
