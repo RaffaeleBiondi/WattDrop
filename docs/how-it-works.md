@@ -493,6 +493,11 @@ closed, icon only:
 | CPU energy | 10 mW | **under 5 mW** |
 | wakeups per second | 13 | **0.1–2** |
 
+A panel that is open is not always one that anyone sees. It stays on the desktop it was
+opened on, and whoever moves to another one finds it gone, while it went on measuring and
+drawing at 18% of a core. So the window server decides whether it is seen (`PanelSight.swift`),
+as it does for the window, and one that is not costs what a closed one does.
+
 These figures are from before the window and the helper, and have not been measured
 again. With both the panel and the window closed and no helper, the app still runs the
 same timers.
@@ -621,6 +626,7 @@ Sources/WattDrop/        the app
   BatteryArt.swift        the cells, and the charts of cycles and charges
   FanCurveEditor.swift    the curve, drawn by hand
   StayAwakeModel.swift    follows the Mac and holds the request
+  PanelSight.swift        whether anyone can see the panel
   LidWatcher.swift        hears the lid close
   SleepDebt.swift         the sleep a closed Mac is owed afterwards
   StayAwakeDial.swift     the ring and the water

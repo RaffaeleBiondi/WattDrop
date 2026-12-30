@@ -137,6 +137,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         owesSleep: { [stayAwake] in stayAwake.state.owesSleep },
         release: { [helper] in await helper.setLid(false) },
         sleepNow: { PowerCommand.sleep.run() })
+    private lazy var panelSight = PanelSight(isVisible: { [weak self] in self?.isPanelVisible ?? false }) { [weak self] isSeen in
+        self?.stayAwake.isPanelOpen = isSeen
+        if isSeen { self?.monitor.panelWillOpen() } else { self?.monitor.panelDidClose() }
+    }
     private var window: WindowController!
     private var subscriptions = Set<AnyCancellable>()
     private var watch = CalibrationNotice()
@@ -177,6 +181,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             }))
         panel.sizingOptions = .preferredContentSize
         popover.contentViewController = panel
+        NotificationCenter.default.publisher(for: NSWindow.didChangeOcclusionStateNotification).sink { [weak self] note in
+            guard let self, let changed = note.object as? NSWindow, changed === panelWindow else { return }
+            panelSight.look()
+        }.store(in: &subscriptions)
         appearanceObserver = NSApp.observe(\.effectiveAppearance) { [weak self] _, _ in
             MainActor.assumeIsolated { self?.applyTheme() }
         }
@@ -442,7 +450,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         }
     }
 
+    private var panelWindow: NSWindow? { popover.contentViewController?.viewIfLoaded?.window }
+    private var isPanelVisible: Bool {
+        popover.isShown && panelWindow?.occlusionState.contains(.visible) == true
+    }
+
+    /// One left on another desktop is brought here: closing it would look as if
+    /// the click had done nothing.
+    private func dropUnseenPanel() {
+        guard popover.isShown, !panelSight.isSeen else { return }
+        popover.animates = false
+        popover.close()
+    }
+
     private func togglePopover(_ sender: NSStatusBarButton) {
+        dropUnseenPanel()
         if popover.isShown {
             popover.performClose(nil)
         } else {
@@ -464,22 +486,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         popover.appearance = Settings.shared.theme.appearance ?? NSApp.effectiveAppearance
     }
 
-    func popoverWillShow(_ notification: Notification) {
-        stayAwake.isPanelOpen = true
-        monitor.panelWillOpen()
-    }
+    func popoverWillShow(_ notification: Notification) { panelSight.opens() }
 
     /// Reopened while still closing, the popover reports that close after the
     /// new opening. Saying so again once it is up keeps the panel live.
-    func popoverDidShow(_ notification: Notification) {
-        stayAwake.isPanelOpen = true
-        monitor.panelWillOpen()
-    }
+    func popoverDidShow(_ notification: Notification) { panelSight.opens() }
 
-    func popoverDidClose(_ notification: Notification) {
-        stayAwake.isPanelOpen = false
-        monitor.panelDidClose()
-    }
+    func popoverDidClose(_ notification: Notification) { panelSight.closes() }
 
     /// True when the status item sits somewhere the user can actually click it.
     /// Items are laid out from the right edge leftward; once the row is full,
@@ -495,6 +508,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 
     /// Opens the panel whether or not the menu-bar item can be seen.
     private func toggleFromHotkey() {
+        dropUnseenPanel()
         if popover.isShown {
             popover.performClose(nil)
             return
