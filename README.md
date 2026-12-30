@@ -29,7 +29,7 @@ network connections, and without the helper it uses less than 0.1% of one core w
 panel and window are closed.
 
 **Contents:** [What it shows](#what-it-shows) · [The window](#the-window) ·
-[Fan](#fan) · [Charge limit](#charge-limit) · [Temperatures](#temperatures) ·
+[Fan](#fan) · [Charge limit](#charge-limit) · [Stay awake](#stay-awake) · [Temperatures](#temperatures) ·
 [Your panel](#your-panel) · [Install](#install) · [Use](#use) · [Remove](#remove)
 
 ## What it shows
@@ -68,6 +68,7 @@ Everything the app can show is here, and all its settings.
 | **Temperatures** | every sensor, grouped, with a search field | no |
 | **Power** | draw by app, the hardware breakdown and the thermal state | for the whole CPU, the Neural Engine and system processes |
 | **History** | ten minutes, an hour or a day, and the last stretch on battery | no |
+| **Stay Awake** | keep the Mac from sleeping, for a time or on conditions, and what else does | for the lid |
 | **Menu Bar** | what the menu-bar item shows, and the sections of the panel | no |
 | **General** | theme, launch at login and the helper | no |
 
@@ -105,6 +106,25 @@ A limit below the present charge makes macOS run the Mac off the battery until i
 there, even with the cable in. WattDrop asks before it sets one. The same happens after
 **Charge to 100% Once**, if you plug the cable back in while the charge is above the limit.
 
+### Stay awake
+
+Keeps the Mac from falling asleep by itself, on any Mac. Only the lid needs the helper.
+
+- **For a time**: turn the ring, press a preset, or set hours and minutes, or a time of day,
+  on the page. A full turn means until you stop it. The water shows how much is left.
+- **By itself**: while plugged in, while an external display is connected, or while an app
+  you choose is open. **Stop** holds until the condition ends and comes true again.
+- **Display on**: or let it go dark while the Mac works on.
+- **Lid closed**: the Mac works on when you close it, and its display goes dark. This needs
+  the [helper](#2-the-helper-optional). When the time is up, the battery is low or the Mac gets
+  very hot, it goes to sleep. Leave it where air gets to it, not in a bag.
+- **Stop at 20%**: on battery, the Mac may sleep again at the charge you choose.
+
+A dot beside the menu-bar icon means that the Mac is being kept awake, and a right click
+starts and stops it too. Quitting WattDrop ends it. Without **Lid closed**, closing the lid
+puts the Mac to sleep as always. With it, **Sleep** in the Apple menu does nothing until you
+stop.
+
 ### Temperatures
 
 <img src="docs/window-temperatures.png" width="760" alt="The Temperatures page with the sensors in groups">
@@ -114,19 +134,22 @@ nobody has identified show only their key, such as `TfC0`.
 
 ### Your panel
 
-The panel ends at "left if you unplug" until you choose more. In the **Menu Bar** page,
+Below "left if you unplug" the panel has **Stay Awake**, until you choose more or take it out. In the **Menu Bar** page,
 turn sections on and drag them into order.
 
 <img src="docs/window-menubar.png" width="760" alt="The Menu Bar page: sections with switches, and a preview of the panel">
 
+- **Stay Awake**: the ring, the presets and the switches.
 - **Draw by app**: which apps are spending the power.
 - **Power History**: the chart, and the last stretch on battery.
 - **Hardware Power Breakdown**: CPU, GPU, the display where its sensor is known, and an
   honest remainder. What a Mac does not report is named, never shown as zero.
-- **Temperatures**, **Fan**, **Battery Health**.
+- **Temperatures**, **Fan**, **Battery Health**. The battery as a hundred cells: charged, empty or worn
+  out. The window adds its cycles over the years and a month of charges. macOS keeps no history of
+  cycles, so WattDrop records it from its first start, and marks what came before as an estimate.
 - **Keeping the Mac Awake**: which programs prevent sleep.
 
-They start closed. Each opens from its own bar, stays the way you left it, and does no
+All but Stay Awake start closed. Each opens from its own bar, stays the way you left it, and does no
 work at all while closed.
 
 ![Draw by app, Power History, Hardware Power Breakdown with the helper installed, and the smaller sections](docs/sections.png)
@@ -162,7 +185,8 @@ To have it start with the Mac, turn on **Launch at login** in the General page.
 ### 2. The helper (optional)
 
 A small program that runs as administrator, for the few things macOS lets no app do:
-control the fan, limit the charge, and measure the whole CPU and the system's processes.
+control the fan, limit the charge, keep working with the lid closed, and measure the whole
+CPU and the system's processes.
 Without it everything else still works, and WattDrop only reads.
 
 1. Click the **drop in the menu bar**, then **Open WattDrop**.
@@ -282,7 +306,7 @@ says whether the hotkey registered.
 can and cannot tell you, what the app costs to run, and how the code is laid out.
 
 ```bash
-swift test                          # 593 tests, no hardware needed
+swift test                          # 672 tests, no hardware needed
 .build/release/WattDrop --probe     # the current reading, as text
 .build/release/WattDrop --ports     # what every port reads
 ```

@@ -7,7 +7,7 @@ import Foundation
 public enum PanelLayout {
     /// The order of everything that can be chosen, for whatever has not been.
     public static let canonical: [PanelSections] = [
-        .apps, .history, .hardware, .temperatures, .fan, .battery, .awake,
+        .stayAwake, .apps, .history, .hardware, .temperatures, .fan, .battery, .awake,
     ]
 
     /// Drops what is unknown and what is repeated, and keeps the order.
@@ -68,7 +68,7 @@ public enum PanelLayout {
 
 /// The pages of the app's window, in the order of its sidebar.
 public enum WindowPage: String, CaseIterable, Identifiable, Sendable {
-    case overview, battery, fan, temperatures, power, history
+    case overview, battery, fan, temperatures, power, history, stayAwake
     case menuBar, general
 
     public var id: Self { self }
@@ -83,6 +83,8 @@ public enum WindowPage: String, CaseIterable, Identifiable, Sendable {
         case .temperatures: return .temperatures
         case .power: return [.apps, .hardware]
         case .history: return .history
+        // It lists everything that prevents sleep.
+        case .stayAwake: return .awake
         // It shows the panel itself.
         case .menuBar: return PanelLayout.visible(chosen, open: open)
         case .general: return []

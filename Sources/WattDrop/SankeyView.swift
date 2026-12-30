@@ -27,17 +27,20 @@ struct SankeyView: View {
             ForEach(layout.links) { link in
                 ribbon(link)
                     .frame(width: w, height: h)
+                    .runsOut(from: link.xRange.lowerBound - s(Ref.ribbonTuck),
+                             to: link.xRange.upperBound + s(Ref.ribbonTuck))
                     .transition(.opacity)
             }
             // The battery's card fades out on one side and in on the other when
             // it turns around; sliding across would drag it over the ribbons.
             ForEach(layout.nodes, id: \.place) { node in
                 card(node)
+                    .arrives(node.isSource ? 1 : 3.5, from: 0.7, rising: 0)
                     .position(x: node.frame.midX, y: node.frame.midY)
                     .transition(.opacity)
             }
             ForEach(layout.links.filter(\.needsNumber)) { link in
-                number(on: link).transition(.opacity)
+                number(on: link).arrives(6, from: 0.5, rising: 0).transition(.opacity)
             }
         }
         .frame(width: w, height: h)

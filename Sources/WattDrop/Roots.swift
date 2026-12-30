@@ -22,7 +22,8 @@ final class ChargeProposal: ObservableObject {
 struct PanelRoot: View {
     @ObservedObject var monitor: PowerMonitor
     @ObservedObject var helper: HelperModel
-    let openWindow: () -> Void
+    @ObservedObject var stayAwake: StayAwakeModel
+    let openWindow: (WindowPage?) -> Void
     /// For a limit below the present charge, which drains the battery and
     /// deserves a word first.
     let propose: (ChargeSettings) -> Void
@@ -30,6 +31,8 @@ struct PanelRoot: View {
 
     /// Set once the panel has been measured.
     @State private var height: CGFloat = 0
+    @State private var stage = Stage.closed
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// Where the handle is while it is being dragged, and until the helper has
     /// answered.
     @State private var dragged: ChargeSettings?
@@ -49,6 +52,10 @@ struct PanelRoot: View {
         // still has the old one. Content that does not fit is centred by
         // default, which would jolt the whole panel; hold it by the top.
         .frame(minHeight: 0, maxHeight: .infinity, alignment: .top)
+        .environment(\.stage, stage)
+        .onChange(of: stayAwake.isPanelOpen, initial: true) { _, isOpen in
+            stage = isOpen ? .open(Date()) : .closed
+        }
     }
 
     /// Where the handle stands: at the limit chosen here, or at macOS's own.
@@ -88,7 +95,11 @@ struct PanelRoot: View {
             awake: monitor.panelAwake,
             sections: PanelLayout.cleaned(settings.panelSections),
             open: settings.openSections,
-            onToggle: { settings.openSections.formSymmetricDifference($0) },
+            onToggle: { section in
+                withAnimation(reduceMotion ? nil : Bounce.section) {
+                    settings.openSections.formSymmetricDifference(section)
+                }
+            },
             history: monitor.panelHistory,
             hardware: monitor.panelHardware,
             hottest: monitor.panelHottest,
@@ -96,8 +107,12 @@ struct PanelRoot: View {
             temperatures: monitor.panelTemperatures.isEmpty ? nil
                 : AnyView(TemperatureRows(readings: monitor.panelTemperatures, s: s)),
             fan: monitor.panelFanRPM == nil ? nil
-                : AnyView(FanRow(rpm: monitor.panelFanRPM, hottest: monitor.panelHottest, status: helper.fan, s: s,
+                : AnyView(FanRow(rpm: monitor.panelFanRPM, speeds: monitor.panelFanSpeeds, hottest: monitor.panelHottest, status: helper.fan, s: s,
                                  onChoose: helper.isReady ? { setFan(atFullSpeed: $0) } : nil)),
+            stayAwake: AnyView(StayAwakeRow(model: stayAwake, s: s, isLive: stayAwake.isPanelOpen,
+                                            hasHelper: helper.isReady,
+                                            onOpenPage: { openWindow(.stayAwake) })),
+            stayAwakeNote: StayAwakeText.note(stayAwake.state.hold),
             historyWindow: Binding(get: { settings.historyWindow }, set: {
                 settings.historyWindow = $0
                 monitor.historyWindow = $0
@@ -106,7 +121,7 @@ struct PanelRoot: View {
             hasBattery: monitor.hasBattery,
             onLimitChange: { drag(draggable.with(limit: Int(($0 * 100).rounded()))) },
             onFloorChange: { drag(draggable.with(resumeBelow: Int(($0 * 100).rounded()))) },
-            onOpenWindow: openWindow
+            onOpenWindow: { openWindow(nil) }
         )
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
     }
@@ -155,22 +170,25 @@ struct WindowRoot: View {
     @ObservedObject var monitor: PowerMonitor
     @ObservedObject var helper: HelperModel
     @ObservedObject var proposal: ChargeProposal
+    @ObservedObject var stayAwake: StayAwakeModel
     let navigation: WindowNavigation
     @ObservedObject var settings = Settings.shared
 
     var body: some View {
         MainWindow(
             navigation: navigation, settings: settings, helper: helper,
-            data: WindowData(monitor, hottest: monitor.panelHottest, fanRPM: monitor.panelFanRPM),
+            data: WindowData(monitor, hottest: monitor.panelHottest, fanRPM: monitor.panelFanRPM,
+                             stayAwake: stayAwake),
             onHistoryWindow: { monitor.historyWindow = $0 }
         ) {
             PageScaffold(title: "Battery") { _ in
-                BatteryPage(helper: helper, snapshot: monitor.panelSnapshot, proposed: proposal.settings)
+                BatteryPage(helper: helper, snapshot: monitor.panelSnapshot, diary: monitor.panelDiary,
+                            proposed: proposal.settings)
                     .id(proposal.count)
             }
         } fan: {
             PageScaffold(title: "Fan") { _ in
-                FanPage(helper: helper, rpm: monitor.panelFanRPM, hottest: monitor.panelHottest,
+                FanPage(helper: helper, rpm: monitor.panelFanRPM, speeds: monitor.panelFanSpeeds, hottest: monitor.panelHottest,
                         limits: monitor.fanLimits, saved: $settings.fan)
             }
         } temperatures: {

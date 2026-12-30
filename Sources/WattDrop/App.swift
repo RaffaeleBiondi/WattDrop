@@ -130,6 +130,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private let helper: HelperModel
     private let monitor: PowerMonitor
     private let proposal = ChargeProposal()
+    private let stayAwake = StayAwakeModel(holder: SleepAssertion(), defaults: .standard)
+    private lazy var stayAwakeMenu = StayAwakeMenu(model: stayAwake)
     private var window: WindowController!
     private var subscriptions = Set<AnyCancellable>()
     private var watch = CalibrationNotice()
@@ -162,8 +164,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         // The panel is as tall as what it shows, and the popover follows it as
         // devices come and go.
         let panel = NSHostingController(rootView: PanelRoot(
-            monitor: monitor, helper: helper,
-            openWindow: { [weak self] in self?.openWindow() },
+            monitor: monitor, helper: helper, stayAwake: stayAwake,
+            openWindow: { [weak self] page in self?.openWindow(on: page) },
             propose: { [weak self] settings in
                 self?.proposal.make(settings)
                 self?.openWindow(on: .battery)
@@ -175,17 +177,35 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         }
 
         _ = HelperInstaller.expected    // see there
-        window = WindowController { [monitor, helper, proposal] navigation in
-            WindowRoot(monitor: monitor, helper: helper, proposal: proposal, navigation: navigation)
+        window = WindowController { [monitor, helper, proposal, stayAwake] navigation in
+            WindowRoot(monitor: monitor, helper: helper, proposal: proposal, stayAwake: stayAwake,
+                       navigation: navigation)
         }
         window.onVisiblePage = { [weak self] page in self?.windowShows(page) }
 
         followSettings()
         monitor.onSnapshot = { [weak self] snapshot in
             guard let self else { return }
+            self.stayAwake.powerChanged(snapshot)
             self.updateStatusLabel()
             self.watch.check(snapshot, helper: self.helper)
         }
+        if monitor.hasBattery { stayAwake.powerChanged(monitor.snapshot) }
+        stayAwake.follow()
+        stayAwake.onEnding = { ending in
+            guard ending == .batteryIsLow else { return }
+            Notifier.post("The Mac can sleep again", "The battery is low, so WattDrop stopped keeping it awake.")
+        }
+        stayAwake.onShut = { PowerCommand.displayOff.run() }
+        // Also when the helper has only just been installed.
+        stayAwake.$state.map(\.keepsLidAwake).combineLatest(helper.$state.map { $0 == .ready })
+            .removeDuplicates { $0 == $1 }.receive(on: DispatchQueue.main).sink { [weak self] wanted, isReady in
+                if isReady { self?.setLid(wanted) }
+            }.store(in: &subscriptions)
+        // Published values arrive before they are stored.
+        stayAwake.$state.map(\.hold).removeDuplicates().receive(on: RunLoop.main).sink { [weak self] _ in
+            self?.updateStatusLabel()
+        }.store(in: &subscriptions)
         // The helper forgets the fan's setting whenever the app goes, so it is
         // asked again each time one appears.
         helper.$fan.map { $0?.limits }.removeDuplicates().receive(on: RunLoop.main).sink { [weak self] limits in
@@ -199,6 +219,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         // A full menu bar can leave the status item unreachable, so there is
         // always a keyboard way in.
         Hotkey.shared.register { [weak self] in self?.toggleFromHotkey() }
+
+        // Goes with either of the two below, to see a session running.
+        if let i = CommandLine.arguments.firstIndex(of: "--awake"), i + 1 < CommandLine.arguments.count,
+           let minutes = Double(CommandLine.arguments[i + 1]) {
+            stayAwake.start(until: Date(timeIntervalSinceNow: minutes * 60))
+        }
 
         // --selftest exercises the real popover: SwiftUI only builds a hosting
         // controller's view when it is actually shown, so an offscreen render
@@ -258,10 +284,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         }
     }
 
+    private func setLid(_ staysAwake: Bool) {
+        guard staysAwake || helper.asksForLid else { return }
+        Task {
+            guard await helper.setLid(staysAwake), !staysAwake, stayAwake.state.owesSleep else { return }
+            PowerCommand.sleep.run()
+        }
+    }
+
     /// The helper would give the fan back by itself a few seconds after the app
     /// is gone. Asking is quicker, but quitting must not hang on the answer.
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        guard helper.holdsFan else { return .terminateNow }
+        guard helper.holdsFan || helper.asksForLid else { return .terminateNow }
         var hasReplied = false
         func reply() {
             guard !hasReplied else { return }
@@ -269,7 +303,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             sender.reply(toApplicationShouldTerminate: true)
         }
         Task {
-            await helper.setFan(.automatic)
+            if helper.asksForLid { await helper.setLid(false) }
+            if helper.holdsFan { await helper.setFan(.automatic) }
             reply()
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 2) { reply() }
@@ -289,6 +324,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 
     private func windowShows(_ page: WindowPage?) {
         let settings = Settings.shared
+        stayAwake.isPageVisible = page == .stayAwake
         if page.map({ $0 != .battery }) ?? !window.isOpen { proposal.drop() }
         monitor.windowSections = page.map {
             $0.measures(chosen: settings.panelSections, open: settings.openSections)
@@ -344,6 +380,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     /// Everything the menu-bar item displays.
     private struct StatusLabel: Equatable {
         var icon: StatusIcon
+        var isAwake: Bool
         var title: String
         var toolTip: String
     }
@@ -356,10 +393,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         let s = monitor.snapshot
         let label = StatusLabel(
             icon: Settings.shared.showsBatteryIcon ? .battery(for: s) : .drop(pluggedIn: s.externalConnected),
+            isAwake: stayAwake.isOn,
             title: Settings.shared.menuBarStyle.text(for: s), toolTip: tooltip(for: s))
         guard label != shownLabel else { return }
 
-        if label.icon != shownLabel?.icon { button.image = label.icon.image }
+        if label.icon != shownLabel?.icon || label.isAwake != shownLabel?.isAwake {
+            button.image = label.isAwake ? label.icon.awakeImage : label.icon.image
+        }
         if label.title != shownLabel?.title { button.title = label.title }
         if label.toolTip != shownLabel?.toolTip { button.toolTip = label.toolTip }
         shownLabel = label
@@ -375,6 +415,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             lines.append(String(format: "%@ %.1f W", verb, abs(s.batteryPower)))
         }
         if let name = s.adapterName { lines.append(name) }
+        if let note = StayAwakeText.note(stayAwake.state.hold) { lines.append("Staying awake \(note)") }
         return lines.joined(separator: "\n")
     }
 
@@ -410,16 +451,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     }
 
     func popoverWillShow(_ notification: Notification) {
+        stayAwake.isPanelOpen = true
         monitor.panelWillOpen()
     }
 
     /// Reopened while still closing, the popover reports that close after the
     /// new opening. Saying so again once it is up keeps the panel live.
     func popoverDidShow(_ notification: Notification) {
+        stayAwake.isPanelOpen = true
         monitor.panelWillOpen()
     }
 
     func popoverDidClose(_ notification: Notification) {
+        stayAwake.isPanelOpen = false
         monitor.panelDidClose()
     }
 
@@ -455,6 +499,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         let open = NSMenuItem(title: "Open WattDrop", action: #selector(openFromMenu), keyEquivalent: "")
         open.target = self
         menu.addItem(open)
+        menu.addItem(stayAwakeMenu.item())
         menu.addItem(.separator())
         menu.addItem(withTitle: "Quit WattDrop", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
 
@@ -540,12 +585,14 @@ enum Renderer {
         let scheme: ColorScheme = value(after: "--appearance", in: args) == "light" ? .light : .dark
         let names: [String: PanelSections] = [
             "apps": .apps, "history": .history, "hardware": .hardware,
-            "battery": .battery, "awake": .awake, "temperatures": .temperatures, "fan": .fan]
+            "battery": .battery, "awake": .awake, "temperatures": .temperatures, "fan": .fan,
+            "stayawake": .stayAwake]
         func sections(after option: String) -> [PanelSections]? {
             value(after: option, in: args).map { $0.split(separator: ",").compactMap { names[String($0)] } }
         }
         let open = sections(after: "--open").map { PanelSections($0) } ?? .apps
         let s = Scale(panelWidth: width)
+        let stayAwake = WindowPreview.stayAwake(value(after: "--awake", in: args) ?? "session")
         let view = PanelView(
             snapshot: snapshot,
             limit: args.contains("--markers") ? 0.8 : nil,
@@ -567,8 +614,11 @@ enum Renderer {
             history: HistoryPage(HistoryPreview.sampleDay(), window: .day),
             hardware: HardwarePreview.sample("report"),
             temperatures: AnyView(TemperatureRows(readings: WindowPreview.readings, s: s)),
-            fan: AnyView(FanRow(rpm: WindowPreview.fan.rpm, hottest: WindowPreview.fan.hottest,
+            fan: AnyView(FanRow(rpm: WindowPreview.fan.rpm, speeds: [WindowPreview.fan.rpm, WindowPreview.fan.rpm * 1.08],
+                                hottest: WindowPreview.fan.hottest,
                                 status: WindowPreview.fan, s: s, onChoose: { _ in })),
+            stayAwake: AnyView(StayAwakeRow(model: stayAwake, s: s, isLive: false)),
+            stayAwakeNote: StayAwakeText.note(stayAwake.state.hold),
             historyWindow: .constant(.day),
             hiddenSeries: .constant([]),
             showsExtras: !args.contains("--reference-only"),
@@ -860,13 +910,14 @@ final class MenuBarShotDelegate: NSObject, NSApplicationDelegate {
         let styles: [(String, String, StatusIcon)] = [
             ("iconOnly", "", .drop(pluggedIn: true)),
             ("onBattery", "", .drop(pluggedIn: false)),
+            ("awake", "", .drop(pluggedIn: true)),
             ("iconAndPercent", " \(Int(snapshot.percent.rounded()))%", .drop(pluggedIn: true)),
             ("iconAndWatts", String(format: " %.0fW", snapshot.systemLoad), .drop(pluggedIn: true)),
         ]
 
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
             for (name, title, icon) in styles {
-                button.image = icon.image
+                button.image = name == "awake" ? icon.awakeImage : icon.image
                 button.title = title
                 button.sizeToFit()
                 button.layoutSubtreeIfNeeded()

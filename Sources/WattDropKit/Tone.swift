@@ -78,7 +78,7 @@ public enum Theme: CaseIterable, Sendable {
 
 /// One colour per role, the same everywhere in the panel.
 public enum Tone: CaseIterable, Sendable {
-    case adapter, mac, charging, discharging, device, neutral
+    case adapter, mac, charging, discharging, device, awake, neutral
 
     /// Icons, bars and fills.
     public var base: RGB {
@@ -88,6 +88,8 @@ public enum Tone: CaseIterable, Sendable {
         case .charging: return RGB(hex: 0x22C55E)
         case .discharging: return RGB(hex: 0xEF4444)
         case .device: return RGB(hex: 0xF59E0B)
+        // Time to stay awake, which is not power and so has a colour of its own.
+        case .awake: return RGB(hex: 0x06B6D4)
         case .neutral: return RGB(hex: 0x8E8E93)
         }
     }
@@ -124,6 +126,7 @@ public enum Tone: CaseIterable, Sendable {
         switch self {
         case .charging: return base.mixed(with: .black, by: 0.38)
         case .discharging: return base.mixed(with: .black, by: 0.18)
+        case .awake: return base.mixed(with: .black, by: 0.36)
         case .neutral: return RGB(hex: 0x6B6C73)
         default: return base.mixed(with: .black, by: 0.4)
         }

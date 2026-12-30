@@ -60,7 +60,7 @@ let queue = DispatchQueue(label: HelperContract.label, qos: .userInitiated)
 let limit = SystemChargeLimit()
 let charge = ChargeController(limiter: limit)
 let service = HelperService(queue: queue, findFan: findFanController, charge: charge, power: PowerReporter(),
-                            lastResort: giveBackAnyway)
+                            lid: LidController(), lastResort: giveBackAnyway)
 
 // Before anything can take the fan, so that there is no moment in which a
 // signal would leave it held.

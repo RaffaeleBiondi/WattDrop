@@ -5,7 +5,7 @@ public enum HelperContract {
     public static let label = "io.github.raffaelebiondi.wattdrop.helper"
     /// Raised whenever the helper's code changes. An installed helper with
     /// another version is replaced, which takes the password again.
-    public static let version = 5
+    public static let version = 6
     /// The helper's words for a Mac without a fan, which is no failure.
     public static let noFan = "This Mac has no fan that WattDrop can control."
     /// How long a fan command holds without being renewed. The app renews it
@@ -13,6 +13,10 @@ public enum HelperContract {
     /// fan back to Apple.
     public static let lease: TimeInterval = 10
     public static let renewal: TimeInterval = 3
+    /// The same for staying awake with the lid closed. Nothing is in danger from
+    /// one moment to the next there, so it is asked for less often.
+    public static let lidLease: TimeInterval = 60
+    public static let lidRenewal: TimeInterval = 20
     /// Requests larger than this are refused unread.
     public static let maximumMessage = 16 * 1024
 }
@@ -34,6 +38,9 @@ public enum HelperContract {
     func chargeStatus(reply: @escaping (Data?, String?) -> Void)
     /// `PowerReport` out. Nothing is measured unless this is called.
     func powerReport(reply: @escaping (Data?, String?) -> Void)
+    /// Keep the Mac awake with the lid closed, or no longer. `LidStatus` out.
+    /// Doubles as the renewal.
+    func setLid(_ staysAwake: Bool, reply: @escaping (Data?, String?) -> Void)
     /// Fan to Apple and the charge limit back to what it was before the helper.
     func prepareForRemoval(reply: @escaping (Bool) -> Void)
 }
@@ -187,6 +194,15 @@ public struct ChargeStatus: Codable, Equatable, Sendable {
         self.hasYielded = hasYielded
         self.originalLimit = originalLimit
     }
+}
+
+// MARK: - lid
+
+public struct LidStatus: Codable, Equatable, Sendable {
+    /// Whether closing the lid leaves the Mac awake.
+    public var isHeld: Bool
+
+    public init(isHeld: Bool) { self.isHeld = isHeld }
 }
 
 // MARK: - power

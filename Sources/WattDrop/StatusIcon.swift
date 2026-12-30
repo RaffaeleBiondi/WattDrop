@@ -16,6 +16,22 @@ enum StatusIcon: Equatable {
         }
     }
 
+    /// The same with a dot beside it: the Mac is being kept awake.
+    var awakeImage: NSImage? {
+        guard let image else { return nil }
+        let dot: CGFloat = 5, size = NSSize(width: image.size.width + dot * 0.6, height: image.size.height)
+        let marked = NSImage(size: size, flipped: false) { frame in
+            image.draw(in: NSRect(origin: .zero, size: image.size))
+            NSColor.black.setFill()
+            NSBezierPath(ovalIn: NSRect(x: frame.maxX - dot, y: frame.maxY - dot - 1, width: dot, height: dot)).fill()
+            return true
+        }
+        marked.isTemplate = true
+        marked.accessibilityDescription = [image.accessibilityDescription, "staying awake"]
+            .compactMap { $0 }.joined(separator: ", ")
+        return marked
+    }
+
     // Both are missing when the binary runs outside its bundle.
     private static let bolt = drop("MenuBarIcon", "WattDrop, plugged in")
     private static let plain = drop("MenuBarIconPlain", "WattDrop, on battery")

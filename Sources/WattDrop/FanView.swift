@@ -48,6 +48,8 @@ enum OtherFanProgram {
 struct FanPage: View {
     @ObservedObject var helper: HelperModel
     let rpm: Double?
+    /// Every fan's, where there are two. The first is the one above.
+    var speeds: [Double] = []
     let hottest: Double?
     let limits: FanLimits?
     @Binding var saved: FanPreferences
@@ -56,6 +58,7 @@ struct FanPage: View {
     var selectedPoint: Int?
 
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.isRenderedOffscreen) private var isRenderedOffscreen
     /// Commands not answered yet. Until they are, what is in force is old news.
     @State private var unanswered = 0
     @State private var isOfferingHelper = false
@@ -91,10 +94,33 @@ struct FanPage: View {
     // MARK: - what the fan is doing
 
     private var figures: some View {
-        HStack(spacing: 10) {
-            FanFigure(value: FanText.speed(rpm), caption: "fan speed now")
-            FanFigure(value: FanText.temperature(hottest), caption: "hottest CPU or GPU sensor")
-            FanFigure(value: inForce.value, caption: inForce.caption)
+        let shown = speeds.isEmpty ? [rpm].compactMap { $0 } : speeds
+        return VStack(spacing: 10) {
+            if !shown.isEmpty {
+                HStack(spacing: 0) {
+                    ForEach(Array(shown.enumerated()), id: \.offset) { index, speed in
+                        VStack(spacing: 4) {
+                            FanDial(rpm: speed, limits: limits, size: 128, isLive: !isRenderedOffscreen)
+                            Text(speed < 1 ? "Standing still" : FanText.speed(speed))
+                                .font(.system(size: 17, weight: .semibold))
+                                .monospacedDigit()
+                                .foregroundStyle(Palette(scheme).label)
+                            Text(shown.count > 1 ? "Fan \(index + 1)" : "fan speed now")
+                                .font(.system(size: 11))
+                                .foregroundStyle(Palette(scheme).muted)
+                        }
+                        .frame(maxWidth: .infinity)
+                        .accessibilityElement(children: .combine)
+                    }
+                }
+                .padding(.vertical, 14)
+                .background(RoundedRectangle(cornerRadius: Ref.cardRadius, style: .continuous)
+                    .fill(Palette(scheme).surface(.neutral)))
+            }
+            HStack(spacing: 10) {
+                FanFigure(value: FanText.temperature(hottest), caption: "hottest CPU or GPU sensor")
+                FanFigure(value: inForce.value, caption: inForce.caption)
+            }
         }
     }
 
@@ -425,6 +451,8 @@ private struct FanSpeedControl: View {
 /// helper, and then nothing is said about who controls the fan.
 struct FanRow: View {
     let rpm: Double?
+    /// Every fan's, where there are two.
+    var speeds: [Double] = []
     let hottest: Double?
     let status: FanStatus?
     let s: Scale
@@ -433,6 +461,7 @@ struct FanRow: View {
     var onChoose: ((Bool) -> Void)?
 
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.stage) private var stage
 
     /// Nil on a curve or at another speed, which are chosen in the window.
     private var isAtFullSpeed: Bool? {
@@ -461,9 +490,38 @@ struct FanRow: View {
         .accessibilityAddTraits(isChosen ? .isSelected : [])
     }
 
+    private var isLive: Bool { if case .open = stage { return true } else { return false } }
+
     var body: some View {
+        VStack(spacing: s(4)) {
+            let shown = speeds.isEmpty ? [rpm].compactMap { $0 } : speeds
+            if !shown.isEmpty {
+                HStack(spacing: 0) {
+                    ForEach(Array(shown.enumerated()), id: \.offset) { _, speed in
+                        HStack(spacing: s(9)) {
+                            FanDial(rpm: speed, limits: status?.limits, size: s(58), isLive: isLive)
+                            VStack(alignment: .leading, spacing: 0) {
+                                Text(String(format: "%.0f", speed))
+                                    .font(.system(size: s(16), weight: .semibold))
+                                    .monospacedDigit()
+                                    .foregroundStyle(Palette(scheme).label)
+                                Text("rpm").font(.system(size: s(Ref.nodeCaption))).foregroundStyle(Palette(scheme).muted)
+                            }
+                        }
+                        .frame(maxWidth: .infinity)
+                    }
+                }
+                .padding(.vertical, s(4))
+                .frame(width: s(Ref.contentWidth))
+                .accessibilityHidden(true)      // the line below says it
+            }
+            line
+        }
+    }
+
+    private var line: some View {
         let palette = Palette(scheme)
-        HStack(spacing: s(Ref.rowIconGap)) {
+        return HStack(spacing: s(Ref.rowIconGap)) {
             Image(systemName: "fanblades")
                 .font(.system(size: s(Ref.rowFontSize)))
                 .foregroundStyle(palette.muted)

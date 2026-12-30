@@ -40,6 +40,8 @@ final class HelperServiceTests: XCTestCase {
     private let mac = FakeFans(rpm: 2500)
     private let charge = FakeCharge()
     private let power = FakePower()
+    private let sleep = FakeSleepSwitch()
+    private let mark = FakeLidMark()
     private let queue = DispatchQueue(label: "test")
     private var listener: NSXPCListener!
     private var service: HelperService!
@@ -49,10 +51,11 @@ final class HelperServiceTests: XCTestCase {
     private var lastResorts = 0
 
     private func start(hung: @escaping () -> Void = {}, tickEvery: TimeInterval = 2, longestSilence: TimeInterval = 20,
-                       writer: FanWriting? = nil, findable: @escaping () -> Bool = { true }) {
+                       lidLease: TimeInterval = 60, writer: FanWriting? = nil, findable: @escaping () -> Bool = { true }) {
         let fan = FanController(fans: [Fan(index: 0, limits: FanLimits(minimum: 2317, maximum: 6550)!)],
                                 sensors: mac, writer: writer ?? mac, wait: mac.wait)
         service = HelperService(queue: queue, findFan: { findable() ? fan : nil }, charge: charge, power: power,
+                                lid: LidController(sleep: sleep, mark: mark), lidLease: lidLease,
                                 lastResort: { [unowned self] in lock.withLock { lastResorts += 1 } },
                                 admits: { [unowned self] _ in lock.withLock { admitted } },
                                 hung: hung, tickEvery: tickEvery, longestSilence: longestSilence)
@@ -295,6 +298,74 @@ final class HelperServiceTests: XCTestCase {
         XCTAssertLessThan(Date().timeIntervalSince(begun), 1.4)
         XCTAssertEqual(lock.withLock { lastResorts }, 0)
         try await Task.sleep(for: .seconds(3))      // it still uses this test's fakes
+    }
+
+    // MARK: the lid
+
+    private func setLid(_ staysAwake: Bool) async throws -> LidStatus {
+        try await link.ask(within: 5) { $0.setLid(staysAwake, reply: $1) }
+    }
+
+    func testTheLidIsHeldAndLetGo() async throws {
+        start()
+        let held = try await setLid(true)
+        XCTAssertTrue(held.isHeld && sleep.isOff && mark.isSet)
+        let after = try await setLid(false)
+        XCTAssertFalse(after.isHeld || sleep.isOff || mark.isSet)
+    }
+
+    /// The app crashed, or hangs: the Mac must be able to sleep again.
+    func testTheLidIsLetGoWhenNobodyRenews() async throws {
+        start(lidLease: 0.5)
+        for _ in 0..<4 {
+            _ = try await setLid(true)
+            try await Task.sleep(for: .milliseconds(200))
+        }
+        XCTAssertTrue(sleep.isOff, "renewed in time")
+        try await Task.sleep(for: .milliseconds(800))
+        XCTAssertFalse(sleep.isOff || mark.isSet)
+    }
+
+    func testSleepLeftOffByAnEarlierHelperIsTurnedOn() async throws {
+        sleep.isOff = true
+        try mark.set()
+        start()
+        try await Task.sleep(for: .milliseconds(200))
+        XCTAssertFalse(sleep.isOff || mark.isSet)
+    }
+
+    func testAReleaseThatFailsIsTriedAgain() async throws {
+        start(lidLease: 0.2)
+        _ = try await setLid(true)
+        sleep.obeys = false
+        await assertFails(.refused(LidError.refused.errorDescription!)) { try await self.setLid(false) }
+        XCTAssertTrue(sleep.isOff && mark.isSet)
+        sleep.obeys = true
+        try await Task.sleep(for: .milliseconds(600))
+        XCTAssertFalse(sleep.isOff || mark.isSet)
+    }
+
+    func testEndingAndRemovalLetTheLidGo() async throws {
+        start()
+        _ = try await setLid(true)
+        let isRestored: Bool = try await link.send(within: 5) { helper, finish in
+            helper.prepareForRemoval { finish(.success($0)) }
+        }
+        XCTAssertTrue(isRestored)
+        XCTAssertFalse(sleep.isOff)
+        _ = try await setLid(true)
+        XCTAssertTrue(service.shutDown())
+        XCTAssertFalse(sleep.isOff)
+        await assertFails(.refused(LidError.ending.errorDescription!)) { try await self.setLid(true) }
+        XCTAssertFalse(sleep.isOff, "a late renewal takes nothing")
+    }
+
+    func testAnEndThatLeavesSleepOffAsksForAnotherHelper() async throws {
+        start()
+        _ = try await setLid(true)
+        sleep.obeys = false
+        XCTAssertFalse(service.shutDown(within: 0.5))
+        XCTAssertTrue(mark.isSet, "for the next one")
     }
 
     func testAFloodOfRequestsIsTurnedAway() async throws {

@@ -35,6 +35,10 @@ enum WindowPreview {
             draw(split(.general) {
                 GeneralPage(helper: helper(.missing), theme: .constant(.system))
             }, size: size, theme: theme, to: "\(dir)/general-install-\(theme.rawValue).png")
+            draw(BatteryHealthPage(snapshot: data.snapshot, diary: DiaryPreview.sample(cycles: 87), lastCalibration: nil,
+                                   setUp: Date(timeIntervalSinceNow: -300 * 86_400))
+                    .frame(width: BatteryPage.width).padding(PageStyle.inset),
+                 size: nil, theme: theme, to: "\(dir)/battery-health-\(theme.rawValue).png")
             draw(PowerPage(data: data, helper: helper(.missing)),
                  size: detail(size), theme: theme, to: "\(dir)/power-no-helper-\(theme.rawValue).png")
             for (name, sections, open) in panels {
@@ -65,10 +69,12 @@ enum WindowPreview {
                 split(.history) { HistoryPageView(data: data, window: .constant(.day), hidden: .constant([])) }
             default:
                 MainWindow(navigation: navigation, settings: .shared, helper: helper, data: data) {
-                    PageScaffold(title: "Battery") { _ in BatteryPage(helper: helper, snapshot: data.snapshot) }
+                    PageScaffold(title: "Battery") { _ in
+                        BatteryPage(helper: helper, snapshot: data.snapshot, diary: DiaryPreview.sample(cycles: 87))
+                    }
                 } fan: {
                     PageScaffold(title: "Fan") { _ in
-                        FanPage(helper: helper, rpm: fan.rpm, hottest: fan.hottest, limits: fan.limits,
+                        FanPage(helper: helper, rpm: fan.rpm, speeds: [fan.rpm, fan.rpm * 1.08], hottest: fan.hottest, limits: fan.limits,
                                 saved: .constant(FanPreferences(mode: .curve)), hasOtherProgram: false)
                     }
                 } temperatures: {
@@ -126,8 +132,21 @@ enum WindowPreview {
                              duration: "42m", icon: nil)],
             history: HistoryPage(HistoryPreview.sampleDay(), window: .day),
             hardware: HardwarePreview.sample("report"),
-            hottest: hottest, fanRPM: fan.rpm)
+            hottest: hottest, fanRPM: fan.rpm, stayAwake: stayAwake("session"))
     }()
+
+    /// Off, halfway through a session, without an end, held by an app, or on a
+    /// low battery.
+    static func stayAwake(_ state: String) -> StayAwakeModel {
+        var rules = StayAwakeRules()
+        var situation = StayAwakeSituation(isPluggedIn: true, charge: 62, runningApps: ["com.apple.dt.Xcode"])
+        if state == "app" { rules.apps = [StayAwakeApp(id: "com.apple.dt.Xcode", name: "Xcode")] }
+        if state == "low" { situation.isPluggedIn = false; situation.charge = 14 }
+        var awake = StayAwake(rules: rules, situation: situation)
+        if state == "session" { awake.start(.minutes(120), at: Date(timeIntervalSinceNow: -2715)) }
+        if state == "endless" { awake.start(.untilStopped, at: Date()) }
+        return StayAwakeModel(fixed: awake, length: state == "endless" ? .untilStopped : .minutes(120))
+    }
 
     /// Following the standard curve.
     static let fan: FanStatus = {
@@ -196,6 +215,7 @@ enum WindowPreview {
         func chargeToFullOnce(_ on: Bool) async throws -> ChargeStatus { try answer(charge) }
         func chargeStatus() async throws -> ChargeStatus { try answer(charge) }
         func powerReport() async throws -> PowerReport { try answer(PowerReport(thermalPressure: .nominal)) }
+        func setLid(_ staysAwake: Bool) async throws -> LidStatus { try answer(LidStatus(isHeld: staysAwake)) }
         func install() async throws { throw Absent() }
         func uninstall() async throws { throw Absent() }
     }

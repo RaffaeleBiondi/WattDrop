@@ -37,6 +37,9 @@ struct PanelView: View {
     /// In place of the one-line readings above.
     var temperatures: AnyView?
     var fan: AnyView?
+    /// The controls that keep the Mac awake, and what they are doing.
+    var stayAwake: AnyView?
+    var stayAwakeNote: String?
     var historyWindow: Binding<PowerHistory.Window> = .constant(.oneHour)
     var hiddenSeries: Binding<Set<HistorySeries>> = .constant([])
     /// False renders only the pill and the diagram.
@@ -77,7 +80,7 @@ struct PanelView: View {
         // Rounded once and shared, so the pill and the diagram agree.
         let flows = DisplayFlows(snapshot)
         return VStack(spacing: 0) {
-            pill(flows.battery)
+            pill(flows.battery).arrives(0)
 
             SankeyView(flows: flows, devices: snapshot.devices,
                        adapterRating: snapshot.adapterRating, percent: snapshot.percent, s: s)
@@ -112,16 +115,19 @@ struct PanelView: View {
         VStack(alignment: .leading, spacing: s(Ref.barGap)) {
             RuntimeCard(text: runtimeText, isPluggedIn: snapshot.externalConnected,
                         charge: charge, s: s)
+                .arrives(4)
             let shown = PanelLayout.cleaned(sections)
             if !shown.isEmpty {
                 VStack(alignment: .leading, spacing: s(Ref.barGap)) {
-                    ForEach(shown, id: \.self) { id in
-                        section(id.title, id) { contents(of: id) }
+                    ForEach(Array(shown.enumerated()), id: \.element) { index, id in
+                        section(id.title, id, note: id == .stayAwake ? stayAwakeNote : nil) { contents(of: id) }
+                            .arrives(5 + Double(index))
                     }
                 }
                 .padding(.top, s(Ref.sectionGap - Ref.barGap))
             }
             OpenWindowRow(s: s, action: onOpenWindow)
+                .arrives(5 + Double(shown.count))
         }
     }
 
@@ -164,6 +170,8 @@ struct PanelView: View {
             }
         case .battery:
             BatteryHealthView(snapshot: snapshot, s: s)
+        case .stayAwake:
+            stayAwake
         case .awake:
             AwakeView(rows: awake, s: s)
         default:
@@ -172,9 +180,9 @@ struct PanelView: View {
     }
 
     private func section<Content: View>(
-        _ title: String, _ id: PanelSections, @ViewBuilder content: () -> Content
+        _ title: String, _ id: PanelSections, note: String?, @ViewBuilder content: () -> Content
     ) -> some View {
-        CollapsibleSection(title: title, isOpen: open.contains(id), s: s,
+        CollapsibleSection(title: title, note: note, isOpen: open.contains(id), s: s,
                            toggle: { onToggle?(id) }, content: content)
     }
 
@@ -241,7 +249,7 @@ private struct OpenWindowRow: View {
             .background(isHovered ? palette.surface(.neutral) : .clear, in: shape)
             .contentShape(shape)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(SpringyButtonStyle(depth: 0.97))
         .onHover { isHovered = $0 }
         .help("Settings, and everything WattDrop can show")
     }
@@ -283,6 +291,7 @@ extension PanelSections {
         case .temperatures: "Temperatures"
         case .fan: "Fan"
         case .battery: "Battery Health"
+        case .stayAwake: "Stay Awake"
         case .awake: "Keeping the Mac Awake"
         default: ""
         }

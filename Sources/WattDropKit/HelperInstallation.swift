@@ -97,10 +97,14 @@ public struct HelperInstallation {
         """
     }
 
+    /// There while the helper keeps the Mac from sleeping at all.
+    public static let lidMark = "lid"
+
     static let wrongHelper = "The helper inside the app is not the one it was built with."
 
     /// Removes the two files that were installed, by name, and what the helper
-    /// remembered: a later one must not carry on with an old limit.
+    /// remembered: a later one must not carry on with an old limit. If it did not
+    /// get to turn sleep on again, that is made up for here, as nobody else would.
     public func uninstallScript() -> String {
         """
         set -eu
@@ -108,7 +112,8 @@ public struct HelperInstallation {
         export PATH
 
         \(stop)
-        rm -f -- \(Self.quoted(tool)) \(Self.quoted(plistPath)) \(Self.quoted(support + "/charge.json"))
+        if [ -e \(Self.quoted(support + "/" + Self.lidMark)) ]; then pmset -a disablesleep 0 || true; fi
+        rm -f -- \(Self.quoted(tool)) \(Self.quoted(plistPath)) \(Self.quoted(support + "/charge.json")) \(Self.quoted(support + "/" + Self.lidMark))
         rmdir -- \(Self.quoted(support)) 2>/dev/null || true
 
         """
@@ -148,12 +153,13 @@ public struct HelperInstallation {
 
     public static let installPrompt = """
         WattDrop wants to install its helper, a small program that runs as administrator in the background. \
-        It controls the fan and the charge limit, and measures power that only administrators can see. \
+        It controls the fan and the charge limit, can keep the Mac awake with the lid closed, and measures \
+        power that only administrators can see. \
         You can remove it from WattDrop at any time.
         """
     public static let updatePrompt = """
         WattDrop wants to replace its helper with the one that belongs to this version. The helper is the small \
-        program that controls the fan and the charge limit. Your settings stay as they are.
+        program that controls the fan, the charge limit and sleep with the lid closed. Your settings stay as they are.
         """
     public static let uninstallPrompt = "WattDrop wants to remove its helper, the program it installed to control the fan and the charge limit."
 

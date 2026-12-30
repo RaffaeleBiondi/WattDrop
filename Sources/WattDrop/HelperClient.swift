@@ -45,6 +45,10 @@ final class HelperClient: HelperConnection {
         try await link.ask(within: Self.slow) { $0.powerReport(reply: $1) }
     }
 
+    func setLid(_ staysAwake: Bool) async throws -> LidStatus {
+        try await link.ask(within: Self.slow) { $0.setLid(staysAwake, reply: $1) }
+    }
+
     func install() async throws {
         defer { link.reset() }
         try await HelperInstaller.install()
@@ -70,6 +74,7 @@ final class HelperClient: HelperConnection {
     private struct NotRestored: LocalizedError {
         private let isFanHeld: Bool
         private let original: Int?
+        private let isSleepOff = MacLid.isSleepDisabled() == true
 
         init?(charge: ChargeStatus?) {
             let smc = SMCReader()
@@ -79,7 +84,7 @@ final class HelperClient: HelperConnection {
             }
             // With another program's limit in force there was nothing to undo.
             original = charge?.hasYielded == true ? nil : charge?.originalLimit
-            if !isFanHeld, original == nil, charge != nil { return nil }
+            if !isFanHeld, original == nil, charge != nil, !isSleepOff { return nil }
         }
 
         var errorDescription: String? {
@@ -88,10 +93,13 @@ final class HelperClient: HelperConnection {
                 text += " The fan is still not back under macOS's control. Install the helper again, which gives "
                     + "the fan back as it starts, or restart the Mac."
             }
+            if isSleepOff {
+                text += " The Mac still cannot sleep. Turn that off in Terminal with: sudo pmset -a disablesleep 0."
+            }
             if let original {
                 text += " It did not confirm that the charge limit is back to \(original)%. "
                     + "Check it in System Settings, under Battery."
-            } else if !isFanHeld {
+            } else if !isFanHeld, !isSleepOff {
                 text += " It did not confirm that the charge limit is back to what it was. "
                     + "Check it in System Settings, under Battery."
             }

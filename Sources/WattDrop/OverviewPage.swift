@@ -156,7 +156,7 @@ private struct OverviewTile: View {
             .background(isHovered ? palette.bar(hovered: true) : palette.surface(.neutral), in: shape)
             .contentShape(shape)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(SpringyButtonStyle(depth: 0.97))
         .onHover { isHovered = $0 }
         .help("Open \(page)")
         .accessibilityElement(children: .ignore)

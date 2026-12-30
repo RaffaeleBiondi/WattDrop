@@ -7,10 +7,19 @@ struct BatteryHealthView: View {
     let snapshot: PowerSnapshot
     let s: Scale
 
+    @Environment(\.stage) private var stage
+
     var body: some View {
         VStack(spacing: 0) {
             if let health = snapshot.health {
-                InfoRow(symbol: "heart", name: "Capacity left", detail: capacity,
+                VStack(spacing: s(7)) {
+                    BatteryCells(percent: snapshot.percent, health: health, height: s(58), isStill: stage == .still)
+                    CellLegend(percent: snapshot.percent, health: health, size: s(Ref.nodeCaption))
+                }
+                .padding(.horizontal, s(Ref.rowInset))
+                .padding(.vertical, s(5))
+                .frame(width: s(Ref.contentWidth))
+                InfoRow(symbol: "heart", name: "Capacity left", detail: snapshot.capacityText,
                         value: String(format: "%.0f%%", health), s: s)
                     .help("What the pack holds when full, against what it was designed for. "
                         + "System Settings may round it differently.")
@@ -25,11 +34,6 @@ struct BatteryHealthView: View {
                         value: String(format: "%.1f\u{00B0}C", temperature), s: s)
             }
         }
-    }
-
-    private var capacity: String? {
-        guard let full = snapshot.fullWh, let health = snapshot.health, health > 0 else { return nil }
-        return String(format: "%.0f of %.0f Wh", full, full / health * 100)
     }
 }
 
@@ -46,6 +50,8 @@ struct AwakeRow: Identifiable, Equatable {
 struct AwakeView: View {
     let rows: [AwakeRow]
     let s: Scale
+    /// Nil for the panel's own.
+    var width: CGFloat?
 
     @Environment(\.colorScheme) private var scheme
 
@@ -60,7 +66,7 @@ struct AwakeView: View {
             VStack(spacing: 0) {
                 ForEach(rows) { row in
                     InfoRow(symbol: "gearshape", icon: row.icon, name: row.holder.name,
-                            detail: detail(row.holder.reason), value: row.duration ?? "", s: s)
+                            detail: detail(row.holder.reason), value: row.duration ?? "", s: s, width: width)
                 }
             }
         }
@@ -134,6 +140,8 @@ struct InfoRow: View {
     let detail: String?
     let value: String
     let s: Scale
+    /// Nil for the panel's own.
+    var width: CGFloat?
 
     @Environment(\.colorScheme) private var scheme
 
@@ -168,7 +176,7 @@ struct InfoRow: View {
                 .fixedSize()
         }
         .padding(.horizontal, s(Ref.rowInset))
-        .frame(width: s(Ref.contentWidth), height: s(Ref.rowHeight))
+        .frame(width: width ?? s(Ref.contentWidth), height: s(Ref.rowHeight))
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
     }

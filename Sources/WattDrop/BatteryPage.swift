@@ -1,8 +1,8 @@
 import SwiftUI
 import WattDropKit
 
-/// The window's page about the battery: how far it charges, what it is doing
-/// about it now, and how it is wearing.
+/// The window's page about the battery: how far it charges and what it is doing
+/// about it now, and behind the other tab how it is wearing.
 ///
 /// Only the helper can set a limit. Without it the page still shows everything
 /// that can be read, and offers to install it.
@@ -15,6 +15,10 @@ struct BatteryPage: View {
 
     @ObservedObject var helper: HelperModel
     let snapshot: PowerSnapshot
+    let diary: BatteryDiary
+
+    enum Tab: String, CaseIterable { case charging = "Charging", health = "Health" }
+    @State private var tab: Tab
 
     @State private var draft: ChargeDraft
     /// The draft would drain the battery and waits for a yes.
@@ -34,19 +38,27 @@ struct BatteryPage: View {
     private var palette: Palette { Palette(scheme) }
 
     /// - Parameter proposed: settings waiting for a yes, for renders.
-    init(helper: HelperModel, snapshot: PowerSnapshot, proposed: ChargeSettings? = nil) {
+    init(helper: HelperModel, snapshot: PowerSnapshot, diary: BatteryDiary = BatteryDiary(),
+         proposed: ChargeSettings? = nil, tab: Tab = .charging) {
         self.helper = helper
         self.snapshot = snapshot
+        self.diary = diary
+        _tab = State(initialValue: tab)
         _draft = State(initialValue: ChargeDraft(proposed ?? helper.charge?.settings, last: Self.last))
         _isAsking = State(initialValue: proposed != nil)
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            now
-            helperRow
-            limitCard
-            healthCard
+            tabs
+            switch tab {
+            case .charging:
+                now
+                helperRow
+                limitCard
+            case .health:
+                BatteryHealthPage(snapshot: snapshot, diary: diary, lastCalibration: helper.charge?.lastCalibration)
+            }
         }
         .frame(width: Self.width)
         .onChange(of: helper.charge?.settings) {
@@ -63,6 +75,28 @@ struct BatteryPage: View {
                 try? await Task.sleep(for: Self.refresh)
             }
         }
+    }
+
+    /// Drawn by hand like the fan's, which offscreen rendering can show.
+    private var tabs: some View {
+        HStack(spacing: 2) {
+            ForEach(Tab.allCases, id: \.self) { item in
+                let isSelected = item == tab
+                Button { tab = item } label: {
+                    Text(item.rawValue)
+                        .font(.system(size: 13, weight: isSelected ? .semibold : .regular))
+                        .foregroundStyle(isSelected ? .primary : .secondary)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 26)
+                        .background(Capsule().fill(.primary.opacity(isSelected ? 0.14 : 0)))
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(isSelected ? .isSelected : [])
+            }
+        }
+        .padding(2)
+        .background(Capsule().fill(.primary.opacity(0.07)))
     }
 
     // MARK: now
@@ -327,44 +361,6 @@ struct BatteryPage: View {
         set { UserDefaults.standard.set(try? JSONEncoder().encode(newValue), forKey: lastKey) }
     }
 
-    // MARK: health
-
-    private var healthCard: some View {
-        card {
-            Text("Battery Health").font(.system(size: 13, weight: .semibold)).foregroundStyle(palette.label)
-                .accessibilityAddTraits(.isHeader)
-            VStack(spacing: 7) {
-                vital("Capacity left", snapshot.health.map { String(format: "%.0f%%", $0) }, capacity)
-                    .help("What the pack holds when full, against what it was designed for. "
-                        + "System Settings may round it differently.")
-                vital("Cycles", snapshot.cycleCount.map(String.init),
-                      snapshot.designCycleCount.map { "designed for \($0)" })
-                vital("Temperature", snapshot.temperature.map { String(format: "%.1f\u{00B0}C", $0) }, nil)
-                vital("Last recalibration", helper.charge?.lastCalibration?.formatted(date: .abbreviated, time: .omitted)
-                    ?? "None seen yet", nil)
-                    .help("Seen by WattDrop's helper. macOS does not say when earlier ones were.")
-            }
-        }
-    }
-
-    private var capacity: String? {
-        guard let full = snapshot.fullWh, let health = snapshot.health, health > 0 else { return nil }
-        return String(format: "%.0f of %.0f Wh", full, full / health * 100)
-    }
-
-    private func vital(_ name: String, _ value: String?, _ detail: String?) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 7) {
-            Text(name).font(.system(size: 13)).foregroundStyle(palette.label)
-            if let detail { caption(detail) }
-            Spacer(minLength: 0)
-            Text(value ?? "Unknown")
-                .font(.system(size: 13, weight: value == nil ? .regular : .semibold))
-                .monospacedDigit()
-                .foregroundStyle(value == nil ? palette.muted : palette.label)
-        }
-        .accessibilityElement(children: .combine)
-    }
-
     // MARK: pieces
 
     private func card(tone: Tone? = nil, @ViewBuilder _ content: () -> some View) -> some View {
@@ -474,6 +470,7 @@ extension BatteryPage {
         func chargeToFullOnce(_ on: Bool) async throws -> ChargeStatus { try answer() }
         func chargeStatus() async throws -> ChargeStatus { try answer() }
         func powerReport() async throws -> PowerReport { throw CancellationError() }
+        func setLid(_ staysAwake: Bool) async throws -> LidStatus { throw CancellationError() }
         func install() async throws {}
         func uninstall() async throws {}
     }

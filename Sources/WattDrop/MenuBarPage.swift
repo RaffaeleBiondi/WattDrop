@@ -235,6 +235,10 @@ private extension PanelView {
         self.init(snapshot: data.snapshot, rows: data.rows, runtimeText: data.runtimeText,
                   charge: data.charge, session: data.session, awake: data.awake,
                   sections: sections, open: open, history: data.history, hardware: data.hardware,
-                  hottest: data.hottest, fanRPM: data.fanRPM, hasBattery: data.hasBattery)
+                  hottest: data.hottest, fanRPM: data.fanRPM,
+                  stayAwake: data.stayAwake.map { model in
+                      AnyView(StayAwakeRow(model: model, s: Scale(panelWidth: Settings.panelWidth), isLive: false))
+                  },
+                  stayAwakeNote: StayAwakeText.note(data.stayAwake?.state.hold), hasBattery: data.hasBattery)
     }
 }
