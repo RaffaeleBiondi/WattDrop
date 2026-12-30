@@ -72,6 +72,52 @@ final class HelperModelTests: XCTestCase {
         XCTAssertEqual(fake.lidAsked, [])
     }
 
+    func testLettingTheLidGoIsNotForgottenDuringAnInstallation() async {
+        fake.answers = HelperContract.version
+        await model.check()
+        await model.setLid(true)
+        let installing = Task { await model.install() }
+        while fake.typing == nil { await Task.yield() }
+        let released = await model.setLid(false)
+        XCTAssertFalse(released, "nobody said so")
+        XCTAssertFalse(model.asksForLid, "or it would be renewed for ever")
+        fake.typing?.resume()
+        await installing.value
+    }
+
+    /// The helper is lost while the Mac is shut, staying awake ends, and only then
+    /// is it back.
+    func testAShutMacSleepsThoughTheHelperWasAwayWhenItEnded() async {
+        fake.isInstalled = true
+        fake.answers = HelperContract.version
+        await model.check()
+        var isSleepDisabled = false, sleeps = 0
+        let debt = SleepDebt(
+            isSleepDisabled: { isSleepDisabled }, owesSleep: { true },
+            release: { [model, fake] in
+                guard await model.setLid(false) else { return false }
+                isSleepDisabled = fake.lidAsked.last != false
+                return true
+            },
+            sleepNow: { sleeps += 1 }, now: { 0 },
+            pause: { [model] _ in while !model.isReady { try? await Task.sleep(for: .milliseconds(10)) } })
+        model.onLidHeld = { debt.held() }
+        debt.hold()
+        await model.setLid(true)
+        isSleepDisabled = true
+
+        fake.answers = nil
+        fake.fanError = HelperLink.Failure.unreachable
+        await model.refreshFan()
+        XCTAssertFalse(model.isReady || model.asksForLid)
+        debt.settle()
+        fake.answers = HelperContract.version
+        fake.fanError = nil
+        await debt.task?.value
+        XCTAssertEqual(sleeps, 1)
+        XCTAssertEqual(fake.lidAsked, [true, false])
+    }
+
     private let noFan = HelperLink.Failure.refused(HelperContract.noFan)
     private let fake = Fake()
     private lazy var model = HelperModel(connection: fake, retry: .milliseconds(50))
