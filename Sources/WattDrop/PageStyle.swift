@@ -14,6 +14,17 @@ enum PageStyle {
     static let heading: CGFloat = 13
     static let body: CGFloat = 13
     static let caption: CGFloat = 11
+
+    /// What a pop-up menu needs to show any of these choices.
+    ///
+    /// The least a picker is given: SwiftUI first measures its pop-up while that is
+    /// still empty, and if that size sticks, only one letter fits.
+    @MainActor
+    static func popUpWidth(_ choices: [String]) -> CGFloat {
+        let button = NSPopUpButton()
+        button.addItems(withTitles: choices)
+        return button.intrinsicContentSize.width
+    }
 }
 
 /// A page: its title, then its contents, scrolling when they do not fit. The

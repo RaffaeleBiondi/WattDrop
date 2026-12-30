@@ -18,6 +18,7 @@ struct MenuBarPage: View {
 
     private static let previewScale: CGFloat = 0.58
     private static let rowHeight: CGFloat = 34
+    private static let styleWidth = PageStyle.popUpWidth(Settings.MenuBarStyle.allCases.map(\.title))
 
     var body: some View {
         PageScaffold(title: "Menu Bar") { _ in
@@ -64,6 +65,7 @@ struct MenuBarPage: View {
                     ForEach(Settings.MenuBarStyle.allCases, id: \.self) { Text($0.title).tag($0) }
                 }
                 .labelsHidden()
+                .frame(minWidth: Self.styleWidth)
                 .fixedSize()
             }
             PageDivider()

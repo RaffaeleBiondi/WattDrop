@@ -334,14 +334,18 @@ struct StayAwakePage: View {
             PageDivider()
             PageRow(title: "Stop when the battery is low", caption: "Only while the cable is out") {
                 Picker("Stop when the battery is low", selection: $model.rules.batteryFloor) {
-                    Text("Never").tag(Int?.none)
-                    ForEach(StayAwakeRules.floors, id: \.self) { Text("At \($0)%").tag(Int?.some($0)) }
+                    ForEach(Self.floors, id: \.self) { Text(Self.title($0)).tag($0) }
                 }
                 .labelsHidden()
+                .frame(minWidth: Self.floorWidth)
                 .fixedSize()
             }
         }
     }
+
+    private static let floors: [Int?] = [nil] + StayAwakeRules.floors
+    private static let floorWidth = PageStyle.popUpWidth(floors.map(title))
+    private static func title(_ floor: Int?) -> String { floor.map { "At \($0)%" } ?? "Never" }
 
     private var conditions: some View {
         PageCard {
